@@ -18,6 +18,7 @@ public class Notification {
 	private Long id;
 
 	@Immutable
+	@Enumerated(EnumType.STRING)
 	@Column(nullable = false)
 	private NotificationType type;
 

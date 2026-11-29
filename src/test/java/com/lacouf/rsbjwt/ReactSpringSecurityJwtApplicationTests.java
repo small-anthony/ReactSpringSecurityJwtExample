@@ -193,4 +193,25 @@ class ReactSpringSecurityJwtApplicationTests {
                 candidatureRepository.findById(candAutre.getId()).orElseThrow().getStatut());
     }
 
+    @Test
+    @Transactional
+    void requetesRepositoriesEtPdfAvecSignatures_fonctionnentSansErreurPostgreSql() throws Exception {
+        int anneeCourante = AcademicSessionUtils.getAnneeActuelle();
+
+        assertFalse(etudiantRepository.rechercherParMotCle("Hatim").isEmpty());
+        assertFalse(etudiantRepository.findEtudiantsSansConvocation(anneeCourante).isEmpty());
+        assertFalse(etudiantRepository.findEtudiantsEnAttenteReponse(anneeCourante).isEmpty());
+        assertFalse(etudiantRepository.findEtudiantsTrouveStage(anneeCourante).isEmpty());
+        assertFalse(offreStageRepository.findDistinctAnnees().isEmpty());
+
+        Contrat contratComplete = contratRepository.findAll().stream()
+                .filter(c -> c.getSignatureEtudiant() != null && c.getSignatureEmployeur() != null && c.getSignatureGestionnaire() != null)
+                .findFirst()
+                .orElseThrow();
+
+        assertNotNull(contratComplete.getSignatureEtudiant().getData());
+        byte[] pdf = contratService.getContratPdf(contratComplete.getId());
+        assertTrue(pdf.length > 0);
+    }
+
 }
