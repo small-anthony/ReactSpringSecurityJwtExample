@@ -1,11 +1,14 @@
-import { X, XCircle, Building2, DollarSign, Calendar, GraduationCap, FileText, CheckCircle2, Send, Loader2, AlertCircle } from "lucide-react";
+import { X, XCircle, Building2, MapPin, Phone, DollarSign, Calendar, GraduationCap, FileText, CheckCircle2, Send, Loader2, AlertCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useEffect, useState, useContext } from "react";
 import { AuthServiceContext } from "../../services/AuthService.tsx";
 import { postuler } from "../../services/api/OffreStageService.js";
+import { choisirStageEtGenererContrat } from "../../services/api/ContratAPI.js";
 import { useOffreFormater } from "../../hooks/useOffreFormater.js";
+import ModalConfirmerChoixStage from "./ModalConfirmerChoixStage.jsx";
 
 const MESSAGE_OFFRE_SUPPRIMEE = "L'offre a été supprimée par l'employeur";
+const MESSAGE_AUTRE_STAGE_CHOISI = "L'étudiant a choisi une autre offre de stage.";
 
 function extraireCandidatureOffre(offre, candidatureExterne) {
     if (candidatureExterne) {
@@ -36,13 +39,17 @@ export default function ModalDetailOffre({
     onClose,
     aPostule,
     onPostulerSucces,
+    onChoisirStageSucces,
+    aDejaStageChoisi = false,
     candidature,
     contrats = []
 }) {
     const { t } = useTranslation("main");
     const authService = useContext(AuthServiceContext);
-    const { traduireDiscipline, traduireDuree, formaterSalaire } = useOffreFormater();
+    const { traduireDiscipline, formaterSalaire } = useOffreFormater();
     const [isApplying, setIsApplying] = useState(false);
+    const [isChoosingStage, setIsChoosingStage] = useState(false);
+    const [confirmChoixOpen, setConfirmChoixOpen] = useState(false);
     const [hasApplied, setHasApplied] = useState(aPostule);
     const [errorMessage, setErrorMessage] = useState("");
     const [successMessage, setSuccessMessage] = useState("");
@@ -50,18 +57,19 @@ export default function ModalDetailOffre({
     const cand = extraireCandidatureOffre(offre, candidature);
     const statutCand = extraireStatutCandidature(cand);
     const messageReponse = cand ? cand.messageReponse : null;
-    const estRefusee = statutCand === "REFUSEE";
     const idOffre = offre ? offre.id : null;
     const contratAssocie = contrats.find(
         (c) => c.offreId === idOffre || String(c.offreId) === String(idOffre)
     );
-    const aRefuseContrat = contratAssocie && contratAssocie.statut === "REFUSE";
+    const aRefuseContrat = Boolean(contratAssocie && contratAssocie.statut === "REFUSE");
+    const estRefusee = statutCand === "REFUSEE" && !aRefuseContrat;
     const aSigneContrat = Boolean(
         contratAssocie &&
         (contratAssocie.signeParEtudiant || contratAssocie.statut === "COMPLETE") &&
         !aRefuseContrat
     );
-    const estRetenueSansSignature = statutCand === "EMBAUCHEE" && !aSigneContrat && !aRefuseContrat;
+    const estRetenueSansSignature = ["EN_ATTENTE_CHOIX_STAGE", "EN_ATTENTE_SIGNATURE", "EMBAUCHEE"].includes(statutCand) && !aSigneContrat && !aRefuseContrat;
+    const peutChoisirStage = statutCand === "EN_ATTENTE_CHOIX_STAGE" && !contratAssocie && !aDejaStageChoisi && Boolean(cand && cand.id);
 
     useEffect(() => {
         setHasApplied(aPostule);
@@ -70,11 +78,16 @@ export default function ModalDetailOffre({
     useEffect(() => {
         setErrorMessage("");
         setSuccessMessage("");
+        setConfirmChoixOpen(false);
     }, [idOffre]);
 
     if (!offre) return null;
 
-    const { titre, nomEntreprise, discipline, duree, salaire, exigences, description } = offre;
+    const { titre, nomEntreprise, discipline, salaire, exigences, description, adresse, ville, codePostal, telephone, dateDebut, dateFin } = offre;
+    const adresseComplete = [adresse, ville, codePostal].filter(Boolean).join(", ");
+    const periodeStage = dateDebut && dateFin
+        ? `${dateDebut} → ${dateFin}`
+        : dateDebut || dateFin || null;
 
     const handlePostuler = async () => {
         try {
@@ -102,6 +115,25 @@ export default function ModalDetailOffre({
             setErrorMessage(msg);
         } finally {
             setIsApplying(false);
+        }
+    };
+
+    const handleChoisirStage = async () => {
+        if (!cand || !cand.id) return;
+        try {
+            setIsChoosingStage(true);
+            setErrorMessage("");
+            const authHeader = authService.buildAuthHeader();
+            const contrat = await choisirStageEtGenererContrat(cand.id, authHeader);
+            setConfirmChoixOpen(false);
+            if (onChoisirStageSucces) {
+                await onChoisirStageSucces(contrat);
+            }
+        } catch (err) {
+            setConfirmChoixOpen(false);
+            setErrorMessage((err && err.message) || t("candidature_etudiant.choose_stage_error"));
+        } finally {
+            setIsChoosingStage(false);
         }
     };
 
@@ -142,7 +174,7 @@ export default function ModalDetailOffre({
                 {aRefuseContrat && (
                     <div className="mx-6 mt-4 p-4 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 text-sm flex items-center gap-2.5">
                         <XCircle className="w-5 h-5 text-slate-500 shrink-0" strokeWidth={1.5} />
-                        <span className="font-semibold">{t("contrats_etudiant.refused_badge_text")}</span>
+                        <span className="font-semibold">{t("contrats_etudiant.status_refused")}</span>
                     </div>
                 )}
 
@@ -159,14 +191,30 @@ export default function ModalDetailOffre({
                     <div className="mx-6 mt-4 p-4 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 text-sm flex items-center gap-2.5">
                         <AlertCircle className="w-5 h-5 text-blue-600 shrink-0" strokeWidth={1.5} />
                         <span className="font-semibold">
-                            {contratAssocie
-                                ? t("candidature_etudiant.status_contract_pending_signature")
-                                : t("candidature_etudiant.status_selected_waiting_contract")}
+                            {peutChoisirStage
+                                ? t("candidature_etudiant.choose_stage_notice")
+                                : contratAssocie
+                                    ? t("candidature_etudiant.status_contract_pending_signature")
+                                    : statutCand === "EN_ATTENTE_CHOIX_STAGE" && aDejaStageChoisi
+                                        ? t("candidature_etudiant.other_contract_pending_notice")
+                                        : t("candidature_etudiant.status_selected_waiting_contract")}
                         </span>
                     </div>
                 )}
 
-                {estRefusee && (
+                {estRefusee && messageReponse === MESSAGE_AUTRE_STAGE_CHOISI && (
+                    <div className="mx-6 mt-4 p-4 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 text-sm">
+                        <div className="flex items-center gap-2 mb-1 font-semibold text-slate-900">
+                            <XCircle className="w-5 h-5 text-slate-500 shrink-0" strokeWidth={1.5} />
+                            <span>{t("candidature_etudiant.other_stage_chosen_title")}</span>
+                        </div>
+                        <p className="text-slate-600 pl-7 leading-relaxed">
+                            {t("candidature_etudiant.other_stage_chosen_desc")}
+                        </p>
+                    </div>
+                )}
+
+                {estRefusee && messageReponse !== MESSAGE_AUTRE_STAGE_CHOISI && (
                     <div className="mx-6 mt-4 p-4 rounded-xl bg-red-50 border border-red-200 text-red-800 text-sm">
                         {messageReponse === MESSAGE_OFFRE_SUPPRIMEE ? (
                             <div className="flex items-center gap-2 font-semibold text-red-900">
@@ -224,10 +272,10 @@ export default function ModalDetailOffre({
                         <div className="bg-[#F8FAFC] p-3.5 rounded-xl border border-[#E2E8F0] flex flex-col justify-between min-w-0">
                             <div className="flex items-center gap-1.5 text-xs font-medium text-[#64748B] mb-1.5">
                                 <Calendar className="w-4 h-4 text-[#059669] shrink-0" strokeWidth={1.5} />
-                                <span>{t("offres_etudiant.modal.duration")}</span>
+                                <span>{t("offres_etudiant.modal.dates")}</span>
                             </div>
                             <p className="text-sm font-semibold text-[#111827] leading-snug break-words">
-                                {duree ? traduireDuree(duree) : t("offres_etudiant.modal.not_specified")}
+                                {periodeStage || t("offres_etudiant.modal.not_specified")}
                             </p>
                         </div>
 
@@ -241,6 +289,33 @@ export default function ModalDetailOffre({
                             </p>
                         </div>
                     </div>
+
+                    {(adresseComplete || telephone) && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            {adresseComplete && (
+                                <div className="bg-[#F8FAFC] p-3.5 rounded-xl border border-[#E2E8F0] min-w-0">
+                                    <div className="flex items-center gap-1.5 text-xs font-medium text-[#64748B] mb-1.5">
+                                        <MapPin className="w-4 h-4 text-[#DC2626] shrink-0" strokeWidth={1.5} />
+                                        <span>{t("offres_etudiant.modal.address")}</span>
+                                    </div>
+                                    <p className="text-sm font-semibold text-[#111827] leading-snug break-words">
+                                        {adresseComplete}
+                                    </p>
+                                </div>
+                            )}
+                            {telephone && (
+                                <div className="bg-[#F8FAFC] p-3.5 rounded-xl border border-[#E2E8F0] min-w-0">
+                                    <div className="flex items-center gap-1.5 text-xs font-medium text-[#64748B] mb-1.5">
+                                        <Phone className="w-4 h-4 text-[#059669] shrink-0" strokeWidth={1.5} />
+                                        <span>{t("offres_etudiant.modal.phone")}</span>
+                                    </div>
+                                    <p className="text-sm font-semibold text-[#111827] leading-snug break-words">
+                                        {telephone}
+                                    </p>
+                                </div>
+                            )}
+                        </div>
+                    )}
 
                     {exigences && (
                         <div className="bg-[#EFF6FF] border-l-[3px] border-l-[#2563EB] rounded-r-xl p-4">
@@ -273,7 +348,29 @@ export default function ModalDetailOffre({
                         {t("offres_etudiant.modal.close")}
                     </button>
 
-                    {!hasApplied && !estRefusee && !estRetenueSansSignature && !aSigneContrat && (
+                    {peutChoisirStage && (
+                        <button
+                            type="button"
+                            id="btn-choisir-stage-modal"
+                            onClick={() => setConfirmChoixOpen(true)}
+                            disabled={isChoosingStage}
+                            className="btn-primary bg-emerald-600 hover:bg-emerald-700 px-6"
+                        >
+                            {isChoosingStage ? (
+                                <>
+                                    <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} />
+                                    <span>{t("candidature_etudiant.choosing_stage")}</span>
+                                </>
+                            ) : (
+                                <>
+                                    <CheckCircle2 className="w-4 h-4" strokeWidth={1.5} />
+                                    <span>{t("candidature_etudiant.btn_choose_stage")}</span>
+                                </>
+                            )}
+                        </button>
+                    )}
+
+                    {!hasApplied && !estRefusee && !estRetenueSansSignature && !aSigneContrat && !aRefuseContrat && !aDejaStageChoisi && (
                         <button
                             type="button"
                             onClick={handlePostuler}
@@ -295,6 +392,14 @@ export default function ModalDetailOffre({
                     )}
                 </div>
             </div>
+
+            <ModalConfirmerChoixStage
+                isOpen={confirmChoixOpen}
+                offre={offre}
+                onClose={() => !isChoosingStage && setConfirmChoixOpen(false)}
+                onConfirm={handleChoisirStage}
+                loading={isChoosingStage}
+            />
         </div>
     );
 }

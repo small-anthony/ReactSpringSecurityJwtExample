@@ -18,8 +18,13 @@ public class OffreStage {
     private String description;
     private String discipline;
     private String salaire;
-    private String duree;
     private String exigences;
+    private String adresse;
+    private String ville;
+    private String codePostal;
+    private String telephone;
+    private LocalDate dateDebut;
+    private LocalDate dateFin;
     private LocalDate dateSuppression = null;
 
     @Column(nullable = false)
@@ -38,8 +43,6 @@ public class OffreStage {
     @OneToMany(mappedBy = "offreStage", fetch = FetchType.LAZY, cascade = {CascadeType.PERSIST, CascadeType.MERGE})
     private final List<Candidature> candidatures = new ArrayList<>();
 
-
-
     public OffreStage() {}
 
     public OffreStage(String titre, String description, String nomEntreprise) {
@@ -50,37 +53,34 @@ public class OffreStage {
     }
 
     public OffreStage(String titre, String description, String nomEntreprise, String discipline, String salaire,
-            String duree, String exigences) {
+            String exigences) {
         this.titre = titre;
         this.description = description;
         this.nomEntreprise = nomEntreprise;
         this.discipline = discipline;
         this.salaire = salaire;
-        this.duree = duree;
         this.exigences = exigences;
         this.etudiantsAutorises = new ArrayList<>();
     }
 
-    public OffreStage(String titre, String description, String nomEntreprise,String discipline, String salaire,
-                      String duree, String exigences, int annee) {
+    public OffreStage(String titre, String description, String nomEntreprise, String discipline, String salaire,
+                      String exigences, int annee) {
         this.titre = titre;
         this.description = description;
         this.nomEntreprise = nomEntreprise;
         this.discipline = discipline;
         this.salaire = salaire;
-        this.duree = duree;
         this.exigences = exigences;
         this.annee = annee;
     }
 
     public OffreStage(String titre, String description, Employeur employeur,
-            String discipline, String salaire, String duree, String exigences) {
+            String discipline, String salaire, String exigences) {
         this.titre = titre;
         this.description = description;
         this.employeur = employeur;
         this.discipline = discipline;
         this.salaire = salaire;
-        this.duree = duree;
         this.exigences = exigences;
         this.etudiantsAutorises = new ArrayList<>();
     }
@@ -162,12 +162,32 @@ public class OffreStage {
         return salaire;
     }
 
-    public String getDuree() {
-        return duree;
-    }
-
     public String getExigences() {
         return exigences;
+    }
+
+    public String getAdresse() {
+        return adresse;
+    }
+
+    public String getVille() {
+        return ville;
+    }
+
+    public String getCodePostal() {
+        return codePostal;
+    }
+
+    public String getTelephone() {
+        return telephone;
+    }
+
+    public LocalDate getDateDebut() {
+        return dateDebut;
+    }
+
+    public LocalDate getDateFin() {
+        return dateFin;
     }
 
     public int getAnnee() {
@@ -190,12 +210,32 @@ public class OffreStage {
         this.salaire = salaire;
     }
 
-    public void setDuree(String duree) {
-        this.duree = duree;
-    }
-
     public void setExigences(String exigences) {
         this.exigences = exigences;
+    }
+
+    public void setAdresse(String adresse) {
+        this.adresse = adresse;
+    }
+
+    public void setVille(String ville) {
+        this.ville = ville;
+    }
+
+    public void setCodePostal(String codePostal) {
+        this.codePostal = codePostal;
+    }
+
+    public void setTelephone(String telephone) {
+        this.telephone = telephone;
+    }
+
+    public void setDateDebut(LocalDate dateDebut) {
+        this.dateDebut = dateDebut;
+    }
+
+    public void setDateFin(LocalDate dateFin) {
+        this.dateFin = dateFin;
     }
 
     public void setTitre (String titre) {
@@ -213,13 +253,11 @@ public class OffreStage {
     public void setAnnee(int annee) {
         this.annee = annee;
     }
-    public void setDateSuppression(LocalDate dateSuppression) {
-        this.dateSuppression = dateSuppression;
-    }
 
     public boolean isSupprime() {
         return this.dateSuppression != null;
     }
+
     public void supprimer() {
         this.dateSuppression = LocalDate.now();
     }

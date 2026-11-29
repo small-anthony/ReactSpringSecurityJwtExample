@@ -66,24 +66,19 @@ public class Convocation {
 
     public void accepter(RendezVous rendezVous, String message) {
         this.statut = StatutConvocation.ACCEPTEE;
-        this.candidature.setStatut(StatutCandidature.ACCEPTEE);
+        this.candidature.setStatut(StatutCandidature.EN_ATTENTE_ENTREVUE);
         this.rendezVousSelection = rendezVous;
         this.reponseEtudiant = message;
     }
 
     public void refuser(String motif) {
         this.statut = StatutConvocation.REFUSEE;
-        this.candidature.setStatut(StatutCandidature.EN_ATTENTE);
+        this.candidature.setStatut(StatutCandidature.ENTREVUE_REFUSEE);
         this.reponseEtudiant = motif;
     }
 
     public void annuler() {
         this.statut = StatutConvocation.ANNULEE;
-    }
-
-    public void updateDetails(List<RendezVous> rendezVousPossibles, String messageEmployeur) {
-        this.rendezVousPossibles = rendezVousPossibles;
-        this.messageEmployeur = messageEmployeur;
     }
 
     public Long getId() {
@@ -99,10 +94,6 @@ public class Convocation {
 
     public Instant getDateLimite() {
         return dateLimite;
-    }
-
-    public void setDateLimite(Instant dateLimite) {
-        this.dateLimite = dateLimite;
     }
 
     public String getMessageEmployeur() {
@@ -131,6 +122,10 @@ public class Convocation {
 
     public Etudiant getEtudiant() {
         return candidature.getEtudiant();
+    }
+
+    public Long getEtudiantId() {
+        return candidature.getEtudiantId();
     }
 
     public Employeur getEmployeur() {

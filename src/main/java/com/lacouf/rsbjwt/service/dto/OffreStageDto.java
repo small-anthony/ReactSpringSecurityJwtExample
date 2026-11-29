@@ -19,37 +19,42 @@ public record OffreStageDto(
         String messageReponse,
         String discipline,
         String salaire,
-        String duree,
         String exigences,
         List<CandidatureDto> candidatures,
-        int annee
+        int annee,
+        String adresse,
+        String telephone,
+        String ville,
+        String codePostal,
+        LocalDate dateDebut,
+        LocalDate dateFin
 ) implements DataTransferObject {
     public OffreStageDto(int id, String titre, String description, String nomEntreprise,
                          StatusAcceptation status, String messageReponse) {
         this(id, titre, description, nomEntreprise, status, messageReponse,
-                null, null, null, null, List.of(), AcademicSessionUtils.getAnneeActuelle());
+                null, null, null, List.of(), AcademicSessionUtils.getAnneeActuelle());
     }
 
     public OffreStageDto(int id, String titre, String description, String nomEntreprise,
                          StatusAcceptation status, String messageReponse,
                          List<CandidatureDto> candidatures) {
         this(id, titre, description, nomEntreprise, status, messageReponse,
-                null, null, null, null, candidatures, AcademicSessionUtils.getAnneeActuelle());
+                null, null, null, candidatures, AcademicSessionUtils.getAnneeActuelle());
     }
 
     public OffreStageDto(int id, String titre, String description, String nomEntreprise,
                          StatusAcceptation status, String messageReponse,
-                         String discipline, String salaire, String duree, String exigences) {
+                         String discipline, String salaire, String exigences) {
         this(id, titre, description, nomEntreprise, status, messageReponse,
-                discipline, salaire, duree, exigences, List.of(), AcademicSessionUtils.getAnneeActuelle());
+                discipline, salaire, exigences, List.of(), AcademicSessionUtils.getAnneeActuelle());
     }
 
     public OffreStageDto(int id, String titre, String description, String nomEntreprise,
                          StatusAcceptation status, String messageReponse,
-                         String discipline, String salaire, String duree, String exigences,
-                         List<CandidatureDto> candidatures) {
+                         String discipline, String salaire, String exigences,
+                         List<CandidatureDto> candidatures, int annee) {
         this(id, titre, description, nomEntreprise, status, messageReponse,
-                discipline, salaire, duree, exigences, candidatures, AcademicSessionUtils.getAnneeActuelle());
+                discipline, salaire, exigences, candidatures, annee, null, null, null, null, null, null);
     }
 
     public static OffreStageDto create(OffreStage offreStage) {
@@ -62,10 +67,15 @@ public record OffreStageDto(
                 offreStage.getMessageReponse(),
                 offreStage.getDiscipline(),
                 offreStage.getSalaire(),
-                offreStage.getDuree(),
                 offreStage.getExigences(),
                 offreStage.getCandidatures() != null ? CandidatureDto.create(offreStage.getCandidatures()) : new ArrayList<>(),
-                offreStage.getAnnee()
+                offreStage.getAnnee(),
+                offreStage.getAdresse(),
+                offreStage.getTelephone(),
+                offreStage.getVille(),
+                offreStage.getCodePostal(),
+                offreStage.getDateDebut(),
+                offreStage.getDateFin()
         );
     }
 
@@ -83,7 +93,6 @@ public record OffreStageDto(
                 offreStage.getMessageReponse(),
                 offreStage.getDiscipline(),
                 offreStage.getSalaire(),
-                offreStage.getDuree(),
                 offreStage.getExigences(),
                 CandidatureDto.create(
                         offreStage.getCandidatures() != null ?
@@ -91,7 +100,13 @@ public record OffreStageDto(
                                 .filter(candidat -> candidat.getEtudiant().equals(etudiant))
                                 .toList() : List.of()
                 ),
-                offreStage.getAnnee()
+                offreStage.getAnnee(),
+                offreStage.getAdresse(),
+                offreStage.getTelephone(),
+                offreStage.getVille(),
+                offreStage.getCodePostal(),
+                offreStage.getDateDebut(),
+                offreStage.getDateFin()
         );
     }
 

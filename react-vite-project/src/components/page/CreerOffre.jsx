@@ -29,13 +29,20 @@ export default function CreerOffre() {
       }
 
       await createOffreStage(
-          formData.titre.trim(),
-          formData.description.trim(),
-          finalEntreprise,
-          formData.discipline.trim(),
-          formData.duree.trim(),
-          finalSalaire,
-          formData.exigences.trim(),
+          {
+              titre: formData.titre.trim(),
+              description: formData.description.trim(),
+              nomEntreprise: finalEntreprise,
+              discipline: formData.discipline.trim(),
+              salaire: finalSalaire,
+              exigences: formData.exigences.trim(),
+              adresse: formData.adresse.trim(),
+              ville: formData.ville.trim(),
+              codePostal: formData.codePostal.trim(),
+              telephone: formData.telephone.trim(),
+              dateDebut: formData.dateDebut,
+              dateFin: formData.dateFin
+          },
           authHeader
       );
 

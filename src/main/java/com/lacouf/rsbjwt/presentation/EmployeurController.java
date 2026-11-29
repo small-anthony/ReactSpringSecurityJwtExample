@@ -54,7 +54,6 @@ public class EmployeurController {
         try {
             String email = authentication.getName();
             String discipline = request.get("discipline");
-            String duree = request.get("duree");
             String salaire = request.get("salaire");
             String exigences = request.get("exigences");
 
@@ -65,38 +64,25 @@ public class EmployeurController {
                 } catch (Exception ignored) {}
             }
 
-            OffreStageDto offreCree;
-            if (annee != null) {
-                offreCree = employeurService.createOffreStage(
-                        request.get("titre"),
-                        request.get("nomEntreprise"),
-                        request.get("description"),
-                        discipline,
-                        duree,
-                        salaire,
-                        exigences,
-                        email,
-                        annee
-                );
-            } else if (discipline != null || duree != null || salaire != null || exigences != null) {
-                offreCree = employeurService.createOffreStage(
-                        request.get("titre"),
-                        request.get("nomEntreprise"),
-                        request.get("description"),
-                        discipline,
-                        duree,
-                        salaire,
-                        exigences,
-                        email
-                );
-            } else {
-                offreCree = employeurService.createOffreStage(
-                        request.get("titre"),
-                        request.get("nomEntreprise"),
-                        request.get("description"),
-                        email
-                );
-            }
+            java.time.LocalDate dateDebut = parseDateOffre(request.get("dateDebut"));
+            java.time.LocalDate dateFin = parseDateOffre(request.get("dateFin"));
+
+            OffreStageDto offreCree = employeurService.createOffreStage(
+                    request.get("titre"),
+                    request.get("nomEntreprise"),
+                    request.get("description"),
+                    discipline,
+                    salaire,
+                    exigences,
+                    request.get("adresse"),
+                    request.get("ville"),
+                    request.get("codePostal"),
+                    request.get("telephone"),
+                    email,
+                    annee,
+                    dateDebut,
+                    dateFin
+            );
             return ResponseEntity.status(HttpStatus.CREATED).body(offreCree);
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(e.getMessage());
@@ -225,14 +211,30 @@ public class EmployeurController {
                     request.nomEntreprise(),
                     request.description(),
                     request.discipline(),
-                    request.duree(),
                     request.salaire(),
                     request.exigences(),
-                    email
+                    request.adresse(),
+                    request.ville(),
+                    request.codePostal(),
+                    request.telephone(),
+                    email,
+                    request.dateDebut(),
+                    request.dateFin()
             );
             return ResponseEntity.ok(offreModifiee);
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(e.getMessage());
+        }
+    }
+
+    private java.time.LocalDate parseDateOffre(String value) throws Exception {
+        if (value == null || value.trim().isEmpty()) {
+            return null;
+        }
+        try {
+            return java.time.LocalDate.parse(value.trim());
+        } catch (Exception e) {
+            throw new Exception("Format de date invalide (attendu YYYY-MM-DD)");
         }
     }
 }

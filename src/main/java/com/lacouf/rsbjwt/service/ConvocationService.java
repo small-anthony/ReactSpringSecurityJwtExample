@@ -9,6 +9,7 @@ import com.lacouf.rsbjwt.repository.ConvocationRepository;
 import com.lacouf.rsbjwt.security.exception.AuthenticationException;
 import com.lacouf.rsbjwt.service.dto.ConvocationDto;
 import com.lacouf.rsbjwt.service.dto.RendezVousDto;
+import com.lacouf.rsbjwt.util.AcademicSessionUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,13 +21,14 @@ public class ConvocationService {
 
     private final ConvocationRepository convocationRepository;
     private final CandidatureRepository candidatureRepository;
-
+    private final NotificationService notificationService;
 
     public ConvocationService(ConvocationRepository convocationRepository,
-                              CandidatureRepository candidatureRepository) {
+                              CandidatureRepository candidatureRepository,
+                              NotificationService notificationService) {
         this.convocationRepository = convocationRepository;
         this.candidatureRepository = candidatureRepository;
-
+        this.notificationService = notificationService;
     }
 
     @Transactional()
@@ -38,11 +40,23 @@ public class ConvocationService {
     }
 
     public List<ConvocationDto> getConvocationsEtudiant(String etudiantEmail) {
-        return ConvocationDto.create(convocationRepository.findByEtudiantEmail(etudiantEmail));
+        return ConvocationDto.create(filtrerParSessionActuelle(convocationRepository.findByEtudiantEmail(etudiantEmail)));
     }
 
     public List<ConvocationDto> getConvocationsAccepteesEtudiant(String etudiantEmail) {
-        return ConvocationDto.create(convocationRepository.findByEtudiantEmail(etudiantEmail));
+        return ConvocationDto.create(filtrerParSessionActuelle(convocationRepository.findByEtudiantEmail(etudiantEmail)));
+    }
+
+    private List<Convocation> filtrerParSessionActuelle(List<Convocation> convocations) {
+        if (convocations == null) {
+            return List.of();
+        }
+        int anneeActuelle = AcademicSessionUtils.getAnneeActuelle();
+        return convocations.stream()
+                .filter(c -> c.getCandidature() == null
+                        || c.getCandidature().getOffreStage() == null
+                        || c.getCandidature().getOffreStage().getAnnee() >= anneeActuelle)
+                .toList();
     }
 
     public List<ConvocationDto> getConvocationsEmployeur(String employeurEmail) {
@@ -85,13 +99,24 @@ public class ConvocationService {
             throw new AuthenticationException("Vous n'êtes pas autorisé à convoquer ce candidat");
         }
 
+        if (candidature.getOffreStage() != null
+                && candidature.getOffreStage().getAnnee() < AcademicSessionUtils.getAnneeActuelle()) {
+            throw new Exception("Impossible de convoquer un candidat sur une ancienne session.");
+        }
+
+        if (candidature.getStatut() != StatutCandidature.EN_ATTENTE_CONVOCATION
+                && candidature.getStatut() != StatutCandidature.ENTREVUE_REFUSEE) {
+            throw new Exception("Impossible de convoquer ce candidat dans son état actuel.");
+        }
+
         validerRendezVous(rendezVousPossibles);
         Convocation convocation = new Convocation(RendezVous.create(rendezVousPossibles), messageEmployeur);
         candidature.addConvocation(convocation);
 
         StatutCandidature ancienStatut = candidature.getStatut();
-        candidature.setStatut(StatutCandidature.EN_ATTENTE_REPONSE);
+        candidature.setStatut(StatutCandidature.EN_ATTENTE_CONFIRMATION_ENTREVUE);
         convocation = convocationRepository.save(convocation);
+        notificationService.pushNotification(Notification.convocationRecue(), convocation.getEtudiantId());
 
         return ConvocationDto.create(convocation);
     }
@@ -104,8 +129,17 @@ public class ConvocationService {
             throw new AuthenticationException("Non autorise");
         }
 
+        if (convocation.getCandidature() != null
+                && convocation.getCandidature().getOffreStage() != null
+                && convocation.getCandidature().getOffreStage().getAnnee() < AcademicSessionUtils.getAnneeActuelle()) {
+            throw new Exception("Impossible de répondre à une convocation d'une ancienne session.");
+        }
+
         if (convocation.estResolu()) {
             throw new Exception("La convocation est deja resolue");
+        }
+        if (convocation.estPassee()) {
+            throw new Exception("Le délai de réponse pour cette convocation est expiré.");
         }
         if (rendezVousSelection == null) {
             throw new Exception("Le rendez-vous selectionne n'est pas disponible");
@@ -124,14 +158,19 @@ public class ConvocationService {
     public ConvocationDto refuserConvocation(String actorEmail, Long convocationId, String motif) throws Exception {
         Convocation convocation = convocationRepository.findWithEmployeurAndEtudiantById(convocationId)
                 .orElseThrow(() -> new Exception("Convocation non trouvée"));
-        if (!convocation.getEtudiant().getEmail().equals(actorEmail)) {
-            throw new Exception("Non autorise");
+        if (!convocation.estDestineAEtudiant(actorEmail)) {
+            throw new AuthenticationException("Non autorise");
+        }
+        if (convocation.getCandidature() != null
+                && convocation.getCandidature().getOffreStage() != null
+                && convocation.getCandidature().getOffreStage().getAnnee() < AcademicSessionUtils.getAnneeActuelle()) {
+            throw new Exception("Impossible de répondre à une convocation d'une ancienne session.");
         }
         if (convocation.estResolu()) {
             throw new Exception("La convocation est deja resolue");
-		}
-        if (!convocation.estDestineAEtudiant(actorEmail)) {
-            throw new AuthenticationException("Non autorise");
+        }
+        if (convocation.estPassee()) {
+            throw new Exception("Le délai de réponse pour cette convocation est expiré.");
         }
 
         convocation.refuser(motif);

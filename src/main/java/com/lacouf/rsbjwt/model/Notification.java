@@ -83,10 +83,6 @@ public class Notification {
 		return dateCreation;
 	}
 
-	public Instant getDateDismissed() {
-		return dateDismissed;
-	}
-
 	public void markDeleted() {
 		this.dateDeleted = Instant.now();
 	}
@@ -106,11 +102,94 @@ public class Notification {
 		);
 	}
 
+	public static Notification convocationRecue() {
+		return new Notification(
+				NotificationType.ACTION_REQUIRED,
+				new NotificationAction(NotificationActionType.VOIR_CONVOCATIONS),
+				"etudiant.convocation_received"
+		);
+	}
+
+	public static Notification candidatureEmbauchee(Candidature candidature) {
+		Long offreId = candidature != null && candidature.getOffreStage() != null
+				? candidature.getOffreStage().getId()
+				: null;
+		return new Notification(
+				NotificationType.ACTION_REQUIRED,
+				new NotificationAction(NotificationActionType.CHOISIR_STAGE, offreId),
+				"etudiant.candidature_embauchee"
+		);
+	}
+
 	public static Notification cvCreated(Cv cv) {
 		return new Notification(
 				NotificationType.ACTION_REQUIRED,
 				new NotificationAction(NotificationActionType.APPROUVER_CV, cv.getId()),
 				"gestionnaire.cv_submitted"
+		);
+	}
+
+	public static Notification contratCreatedForEtudiant(Contrat contrat) {
+		return new Notification(
+				NotificationType.ACTION_REQUIRED,
+				new NotificationAction(NotificationActionType.SIGNER_CONTRAT_ETUDIANT, contrat.getId()),
+				"etudiant.contrat_created"
+		);
+	}
+
+	public static Notification contratCreatedForEmployeur(Contrat contrat) {
+		return new Notification(
+				NotificationType.ACTION_REQUIRED,
+				new NotificationAction(NotificationActionType.SIGNER_CONTRAT_EMPLOYEUR, contrat.getId()),
+				"employeur.contrat_created"
+    );
+  }
+  
+	public static Notification nouvelleCandidature(OffreStage offre) {
+		return new Notification(
+				NotificationType.ACTION_REQUIRED,
+				new NotificationAction(NotificationActionType.VOIR_CANDIDATURES, offre.getId()),
+				"employeur.nouvelle_candidature"
+    );
+  }
+  
+	public static Notification offreCreated(OffreStage offre) {
+		return new Notification(
+				NotificationType.ACTION_REQUIRED,
+				new NotificationAction(NotificationActionType.APPROUVER_OFFRE, offre.getId()),
+				"gestionnaire.offre_submitted"
+    );
+  }
+  
+	public static Notification contratPretPourSignatureGestionnaire(Contrat contrat) {
+		return new Notification(
+				NotificationType.SUCCESS,
+				new NotificationAction(NotificationActionType.SIGNER_CONTRAT, contrat.getId()),
+				"gestionnaire.contrat_pret_signature"
+		);
+	}
+
+	public static Notification contratRefuse(Contrat contrat) {
+		return new Notification(
+				NotificationType.ACTION_REQUIRED,
+				new NotificationAction(NotificationActionType.REVISER_CONTRAT, contrat.getId()),
+				"gestionnaire.contrat_refuse"
+		);
+	}
+
+	public static Notification evaluerStage(Etudiant etudiant) {
+		return new Notification(
+				NotificationType.ACTION_REQUIRED,
+				new NotificationAction(NotificationActionType.VOIR_EVALUATIONS, etudiant.getId()),
+				"professeur.evaluer_stage"
+		);
+	}
+
+	public static Notification etudiantAssigne(Etudiant etudiant) {
+		return new Notification(
+				NotificationType.INFORMATIVE,
+				new NotificationAction(NotificationActionType.ETUDIANT_ASSIGNE, etudiant.getId()),
+				"professeur.etudiant_assigne"
 		);
 	}
 }

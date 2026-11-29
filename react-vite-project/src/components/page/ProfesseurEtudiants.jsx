@@ -1,69 +1,112 @@
-import React, { useState, useEffect, useContext, useCallback } from "react";
+import React, { useState, useEffect, useContext, useCallback, useRef } from "react";
 import { Users, GraduationCap, Search, CheckCircle2, Clock, RefreshCw, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AuthServiceContext } from "../../services/AuthService.tsx";
 import { getEtudiantsAssignes, getAnneesProfesseur } from "../../services/api/ProfesseurService.js";
+import { useSessionSelection } from "../../hooks/useSessionSelection.js";
+import { usePagination } from "../../hooks/usePagination.js";
 import SelecteurSession from "../widget/SelecteurSession.jsx";
+import Pagination from "../widget/Pagination.jsx";
 import CarteEtudiantAssigne from "../widget/CarteEtudiantAssigne.jsx";
 import FormulaireEvaluationMilieuStage from "../widget/FormulaireEvaluationMilieuStage.jsx";
+import {useSearchParams} from "react-router-dom";
 
 export default function ProfesseurEtudiants() {
     const { t } = useTranslation("main");
     const authService = useContext(AuthServiceContext);
     const userData = authService.getUserData();
 
+    const [searchParams, setSearchParams] = useSearchParams();
+
     const [etudiants, setEtudiants] = useState([]);
-    const [annees, setAnnees] = useState([]);
-    const [anneeChoisie, setAnneeChoisie] = useState(null);
+    const { annees, anneeChoisie, setAnneeChoisie, anneesChargees, estAncienneSession } = useSessionSelection(
+        getAnneesProfesseur,
+        authService
+    );
     const [loading, setLoading] = useState(true);
     const [erreur, setErreur] = useState(null);
     const [recherche, setRecherche] = useState("");
-    const [filtreEvaluation, setFiltreEvaluation] = useState("TOUS");
+    const [filtreEvaluation, setFiltreEvaluation] = useState(resolveTabFromUrl(searchParams.get("tab")));
     const [etudiantEvaluationId, setEtudiantEvaluationId] = useState(null);
+    const reqIdRef = useRef(0);
 
     const chargerDonnees = useCallback(async () => {
+        const reqId = ++reqIdRef.current;
         try {
             setLoading(true);
             setErreur(null);
             const data = await getEtudiantsAssignes(authService.buildAuthHeader(), anneeChoisie);
+            if (reqId !== reqIdRef.current) return;
             setEtudiants(data || []);
         } catch (err) {
+            if (reqId !== reqIdRef.current) return;
             setErreur(err.message || t("professeur.erreur_chargement"));
         } finally {
-            setLoading(false);
+            if (reqId === reqIdRef.current) {
+                setLoading(false);
+            }
         }
     }, [authService, anneeChoisie, t]);
 
     useEffect(() => {
+        if (!anneesChargees) return;
         chargerDonnees();
-    }, [chargerDonnees]);
+    }, [anneesChargees, chargerDonnees]);
 
     useEffect(() => {
-        getAnneesProfesseur(authService.buildAuthHeader())
-            .then((data) => {
-                setAnnees(data || []);
-                if (data && data.length > 0 && anneeChoisie === null) {
-                    setAnneeChoisie(data[0]);
-                }
-            })
-            .catch(() => setAnnees([]));
-    }, [authService]);
+        setFiltreEvaluation(resolveTabFromUrl(searchParams.get("tab")))
+    }, [searchParams]);
+
+    function resolveTabFromUrl(urlParam) {
+        switch(urlParam?.toLowerCase()) {
+            case "a_evaluer":
+            case "evaluer": return "A_EVALUER";
+
+            case "evalues": return "EVALUES";
+
+            default: return "TOUS";
+        }
+    }
 
     const aEvaluerCount = etudiants.filter((e) => e.aStage && !e.milieuEvalue).length;
     const evaluesCount = etudiants.filter((e) => e.milieuEvalue).length;
 
-    const etudiantsFiltres = etudiants.filter((e) => {
-        if (filtreEvaluation === "A_EVALUER" && (!e.aStage || e.milieuEvalue)) return false;
-        if (filtreEvaluation === "EVALUES" && !e.milieuEvalue) return false;
+    const getPrioriteEvaluationProfesseur = (etudiant) => {
+        if (etudiant.aStage && !etudiant.milieuEvalue) return 0;
+        if (etudiant.milieuEvalue) return 1;
+        return 2;
+    };
 
-        const query = recherche.trim().toLowerCase();
-        if (!query) return true;
-        const nom = `${e.firstName || ""} ${e.lastName || ""}`.toLowerCase();
-        const matricule = (e.matricule || "").toString();
-        const entreprise = (e.entrepriseStage || "").toLowerCase();
-        const titre = (e.titreOffreStage || "").toLowerCase();
-        return nom.includes(query) || matricule.includes(query) || entreprise.includes(query) || titre.includes(query);
-    });
+    const etudiantsFiltres = etudiants
+        .filter((e) => {
+            if (filtreEvaluation === "A_EVALUER" && (!e.aStage || e.milieuEvalue)) return false;
+            if (filtreEvaluation === "EVALUES" && !e.milieuEvalue) return false;
+
+            const query = recherche.trim().toLowerCase();
+            if (!query) return true;
+            const nom = `${e.firstName || ""} ${e.lastName || ""}`.toLowerCase();
+            const matricule = (e.matricule || "").toString();
+            const entreprise = (e.entrepriseStage || "").toLowerCase();
+            const titre = (e.titreOffreStage || "").toLowerCase();
+            return nom.includes(query) || matricule.includes(query) || entreprise.includes(query) || titre.includes(query);
+        })
+        .sort((a, b) => {
+            const diff = getPrioriteEvaluationProfesseur(a) - getPrioriteEvaluationProfesseur(b);
+            if (diff !== 0) return diff;
+            const nomA = `${a.lastName || ""} ${a.firstName || ""}`.trim();
+            const nomB = `${b.lastName || ""} ${b.firstName || ""}`.trim();
+            return nomA.localeCompare(nomB, "fr", { sensitivity: "base" });
+        });
+
+    const {
+        page,
+        setPage,
+        pageSize,
+        setPageSize,
+        totalItems,
+        totalPages,
+        paginatedItems: etudiantsPagines
+    } = usePagination(etudiantsFiltres, 10, [recherche, filtreEvaluation, anneeChoisie]);
 
     const classeOnglet = (valeur) =>
         `px-4 py-2 text-sm font-semibold rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer ${
@@ -111,15 +154,15 @@ export default function ProfesseurEtudiants() {
             )}
 
             <div className="flex flex-wrap items-center gap-2 p-1.5 bg-slate-100 rounded-xl w-fit">
-                <button type="button" onClick={() => setFiltreEvaluation("TOUS")} className={classeOnglet("TOUS")}>
+                <button type="button" onClick={() => setSearchParams({})} className={classeOnglet("TOUS")}>
                     <Users className="w-4 h-4 text-blue-500" />
                     {t("professeur.tabs.all")} ({etudiants.length})
                 </button>
-                <button type="button" onClick={() => setFiltreEvaluation("A_EVALUER")} className={classeOnglet("A_EVALUER")}>
+                <button type="button" onClick={() => setSearchParams({tab: "a_evaluer"})} className={classeOnglet("A_EVALUER")}>
                     <Clock className="w-4 h-4 text-amber-500" />
                     {t("professeur.tabs.to_evaluate")} ({aEvaluerCount})
                 </button>
-                <button type="button" onClick={() => setFiltreEvaluation("EVALUES")} className={classeOnglet("EVALUES")}>
+                <button type="button" onClick={() => setSearchParams({tab: "evalues"})} className={classeOnglet("EVALUES")}>
                     <CheckCircle2 className="w-4 h-4 text-emerald-500" />
                     {t("professeur.tabs.evaluated")} ({evaluesCount})
                 </button>
@@ -168,15 +211,26 @@ export default function ProfesseurEtudiants() {
                     </p>
                 </div>
             ) : (
-                <div className="space-y-4">
-                    {etudiantsFiltres.map((etudiant) => (
-                        <CarteEtudiantAssigne
-                            key={etudiant.id}
-                            etudiant={etudiant}
-                            onOuvrirEvaluation={(id) => setEtudiantEvaluationId(id)}
-                        />
-                    ))}
-                </div>
+                <>
+                    <div className="space-y-4">
+                        {etudiantsPagines.map((etudiant) => (
+                            <CarteEtudiantAssigne
+                                key={etudiant.id}
+                                etudiant={etudiant}
+                                lectureSeule={estAncienneSession}
+                                onOuvrirEvaluation={(id) => setEtudiantEvaluationId(id)}
+                            />
+                        ))}
+                    </div>
+                    <Pagination
+                        page={page}
+                        totalItems={totalItems}
+                        totalPages={totalPages}
+                        pageSize={pageSize}
+                        onPageChange={setPage}
+                        onPageSizeChange={setPageSize}
+                    />
+                </>
             )}
         </div>
     );

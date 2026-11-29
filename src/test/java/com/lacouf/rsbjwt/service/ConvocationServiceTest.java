@@ -3,6 +3,7 @@ package com.lacouf.rsbjwt.service;
 import com.lacouf.rsbjwt.model.*;
 import com.lacouf.rsbjwt.model.ENUM.StatutCandidature;
 import com.lacouf.rsbjwt.model.ENUM.StatutConvocation;
+import com.lacouf.rsbjwt.model.ENUM.notifications.NotificationType;
 import com.lacouf.rsbjwt.model.auth.Credentials;
 import com.lacouf.rsbjwt.model.auth.Role;
 import com.lacouf.rsbjwt.model.embeddable.RendezVous;
@@ -11,9 +12,11 @@ import com.lacouf.rsbjwt.repository.ConvocationRepository;
 import com.lacouf.rsbjwt.security.exception.AuthenticationException;
 import com.lacouf.rsbjwt.service.dto.ConvocationDto;
 import com.lacouf.rsbjwt.service.dto.RendezVousDto;
+import com.lacouf.rsbjwt.util.AcademicSessionUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -36,6 +39,9 @@ class ConvocationServiceTest {
 
     @Mock
     private CandidatureRepository candidatureRepository;
+
+    @Mock
+    private NotificationService notificationService;
 
     @InjectMocks
     private ConvocationService convocationService;
@@ -86,7 +92,7 @@ class ConvocationServiceTest {
         assertNotNull(dto);
         assertEquals(StatutConvocation.ACCEPTEE, dto.statut());
         assertEquals(StatutConvocation.ACCEPTEE, convocation.getStatut());
-        assertEquals(StatutCandidature.ACCEPTEE, convocation.getCandidature().getStatut());
+        assertEquals(StatutCandidature.EN_ATTENTE_ENTREVUE, convocation.getCandidature().getStatut());
 
         verify(convocationRepository).save(convocation);
     }
@@ -124,7 +130,7 @@ class ConvocationServiceTest {
         assertNotNull(dto);
         assertEquals(StatutConvocation.REFUSEE, dto.statut());
         assertEquals(raison, convocation.getReponseEtudiant());
-        assertEquals(StatutCandidature.EN_ATTENTE, convocation.getCandidature().getStatut());
+        assertEquals(StatutCandidature.ENTREVUE_REFUSEE, convocation.getCandidature().getStatut());
 
         verify(convocationRepository).save(convocation);
     }
@@ -171,6 +177,57 @@ class ConvocationServiceTest {
     }
 
     @Test
+    void creerConvocation_succes_notifieLEtudiant() throws Exception {
+//        ARRANGE
+        ReflectionTestUtils.setField(etudiant, "id", 5L);
+        when(candidatureRepository.findById(candidature.getId())).thenReturn(Optional.of(candidature));
+        when(convocationRepository.save(any(Convocation.class))).thenAnswer(invocation -> {
+            Convocation c = invocation.getArgument(0);
+            ReflectionTestUtils.setField(c, "id", 99L);
+            return c;
+        });
+        List<RendezVousDto> dtos = List.of(RendezVousDto.create(RendezVous.create("Virtuel", Instant.MAX)));
+
+//        ACT
+        convocationService.creerConvocation(employeur.getEmail(), candidature.getId(), dtos, "Bienvenue");
+
+//        ASSERT
+        ArgumentCaptor<Notification> notification = ArgumentCaptor.forClass(Notification.class);
+        verify(notificationService).pushNotification(notification.capture(), eq(5L));
+        assertEquals(NotificationType.ACTION_REQUIRED, notification.getValue().getType());
+        assertEquals("etudiant.convocation_received", notification.getValue().getMessage());
+    }
+
+    @Test
+    void creerConvocation_quonPossedePas_neNotifiePersonne() throws Exception {
+//        ARRANGE
+        when(candidatureRepository.findById(candidature.getId())).thenReturn(Optional.of(candidature));
+        List<RendezVousDto> dtos = List.of(RendezVousDto.create(RendezVous.create("Virtuel", Instant.MAX)));
+
+//        ACT
+        assertThrows(AuthenticationException.class, () ->
+                convocationService.creerConvocation("fakeEmail@test.com", candidature.getId(), dtos, "Bienvenue")
+        );
+
+//        ASSERT
+        verify(notificationService, never()).pushNotification(any(Notification.class), any());
+    }
+
+    @Test
+    void creerConvocation_rendezVousInvalide_neNotifiePersonne() throws Exception {
+//        ARRANGE
+        when(candidatureRepository.findById(candidature.getId())).thenReturn(Optional.of(candidature));
+
+//        ACT
+        assertThrows(Exception.class, () ->
+                convocationService.creerConvocation(employeur.getEmail(), candidature.getId(), List.of(), "msg")
+        );
+
+//        ASSERT
+        verify(notificationService, never()).pushNotification(any(Notification.class), any());
+    }
+
+    @Test
     void creerConvocation_quonPossedePas_lanceException() throws Exception {
 //        ARRANGE
         when(candidatureRepository.findById(candidature.getId())).thenReturn(Optional.of(candidature));
@@ -184,49 +241,49 @@ class ConvocationServiceTest {
         );
     }
 
-        @Test
-        void verifierEtMettreAJourStatutsPasses_shouldExpireConvocations() {
+    @Test
+    void verifierEtMettreAJourStatutsPasses_shouldExpireConvocations() {
 //        ARRANGE
-                Instant timestamp = Instant.now();
-                when(convocationRepository.expireConvocations(timestamp, StatutConvocation.ANNULEE, StatutConvocation.EN_ATTENTE))
-                        .thenReturn(0);
+        Instant timestamp = Instant.now();
+        when(convocationRepository.expireConvocations(timestamp, StatutConvocation.ANNULEE, StatutConvocation.EN_ATTENTE))
+                .thenReturn(0);
 
 //        ACT
-                convocationService.verifierEtMettreAJourStatutsPasses(timestamp);
+        convocationService.verifierEtMettreAJourStatutsPasses(timestamp);
 
 //        ASSERT
-                verify(convocationRepository).expireConvocations(timestamp, StatutConvocation.ANNULEE, StatutConvocation.EN_ATTENTE);
-        }
+        verify(convocationRepository).expireConvocations(timestamp, StatutConvocation.ANNULEE, StatutConvocation.EN_ATTENTE);
+    }
 
-        @Test
-        void reconvoquerApresRefus_succes() throws Exception {
+    @Test
+    void reconvoquerApresRefus_succes() throws Exception {
 //        ARRANGE
-                when(convocationRepository.findWithEmployeurAndEtudiantById(convocation.getId()))
-                                .thenReturn(Optional.of(convocation));
-                when(convocationRepository.save(any(Convocation.class)))
-                                .thenAnswer(invocation -> {
-                                        Convocation c = invocation.getArgument(0);
-                                        if (c.getId() == null) {
-                                                ReflectionTestUtils.setField(c, "id", 2L);
-                                        }
-                                        return c;
-                                });
+        when(convocationRepository.findWithEmployeurAndEtudiantById(convocation.getId()))
+                .thenReturn(Optional.of(convocation));
+        when(convocationRepository.save(any(Convocation.class)))
+                .thenAnswer(invocation -> {
+                    Convocation c = invocation.getArgument(0);
+                    if (c.getId() == null) {
+                        ReflectionTestUtils.setField(c, "id", 2L);
+                    }
+                    return c;
+                });
 
 //                ACT
-                convocationService.refuserConvocation(etudiant.getEmail(), convocation.getId(), "Pas dispo le matin");
+        convocationService.refuserConvocation(etudiant.getEmail(), convocation.getId(), "Pas dispo le matin");
 
-                assertEquals(StatutCandidature.EN_ATTENTE, candidature.getStatut());
+                assertEquals(StatutCandidature.ENTREVUE_REFUSEE, candidature.getStatut());
                 assertEquals("Pas dispo le matin", candidature.getConvocations().get(0).getReponseEtudiant());
 
-                when(candidatureRepository.findById(candidature.getId())).thenReturn(Optional.of(candidature));
+        when(candidatureRepository.findById(candidature.getId())).thenReturn(Optional.of(candidature));
 
-                List<RendezVousDto> nouveauxRdv = List.of(RendezVousDto.create(RendezVous.create("En ligne", Instant.MAX)));
-                ConvocationDto nouvelleDto = convocationService.creerConvocation(employeur.getEmail(), candidature.getId(), nouveauxRdv, "Nouveaux créneaux");
+        List<RendezVousDto> nouveauxRdv = List.of(RendezVousDto.create(RendezVous.create("En ligne", Instant.MAX)));
+        ConvocationDto nouvelleDto = convocationService.creerConvocation(employeur.getEmail(), candidature.getId(), nouveauxRdv, "Nouveaux créneaux");
 
 //                ASSERT
                 assertNotNull(nouvelleDto);
                 assertEquals(StatutConvocation.EN_ATTENTE, nouvelleDto.statut());
-                assertEquals(StatutCandidature.EN_ATTENTE_REPONSE, candidature.getStatut());
+                assertEquals(StatutCandidature.EN_ATTENTE_CONFIRMATION_ENTREVUE, candidature.getStatut());
                 assertEquals(2, candidature.getConvocations().size());
         }
 
@@ -244,6 +301,30 @@ class ConvocationServiceTest {
     }
 
     @Test
+    void getConvocationsEtudiant_exclutAncienneSession() {
+        // Arrange
+        int anneeActuelle = AcademicSessionUtils.getAnneeActuelle();
+        OffreStage vieilleOffre = new OffreStage("Vieux Stage", "Desc", "CGI Inc.");
+        vieilleOffre.setEmployeur(employeur);
+        vieilleOffre.setAnnee(anneeActuelle - 1);
+        Candidature vieilleCandidature = new Candidature(etudiant, vieilleOffre);
+        ReflectionTestUtils.setField(vieilleCandidature, "id", 20L);
+        Convocation vieilleConvocation = new Convocation(rendezVousPossibles, "Ancien message");
+        ReflectionTestUtils.setField(vieilleConvocation, "id", 2L);
+        vieilleCandidature.addConvocation(vieilleConvocation);
+
+        when(convocationRepository.findByEtudiantEmail("etudiant@test.com"))
+                .thenReturn(List.of(vieilleConvocation, convocation));
+
+        // Act
+        List<ConvocationDto> dtos = convocationService.getConvocationsEtudiant("etudiant@test.com");
+
+        // Assert
+        assertEquals(1, dtos.size());
+        assertEquals(convocation.getId(), dtos.getFirst().id());
+    }
+
+    @Test
     void getConvocationsAccepteesEtudiant_succes() {
         // Arrange
         when(convocationRepository.findByEtudiantEmail("etudiant@test.com")).thenReturn(List.of(convocation));
@@ -254,6 +335,30 @@ class ConvocationServiceTest {
         // Assert
         assertEquals(1, dtos.size());
         verify(convocationRepository).findByEtudiantEmail("etudiant@test.com");
+    }
+
+    @Test
+    void getConvocationsAccepteesEtudiant_exclutAncienneSession() {
+        // Arrange
+        int anneeActuelle = AcademicSessionUtils.getAnneeActuelle();
+        OffreStage vieilleOffre = new OffreStage("Vieux Stage", "Desc", "CGI Inc.");
+        vieilleOffre.setEmployeur(employeur);
+        vieilleOffre.setAnnee(anneeActuelle - 1);
+        Candidature vieilleCandidature = new Candidature(etudiant, vieilleOffre);
+        ReflectionTestUtils.setField(vieilleCandidature, "id", 20L);
+        Convocation vieilleConvocation = new Convocation(rendezVousPossibles, "Ancien message");
+        ReflectionTestUtils.setField(vieilleConvocation, "id", 2L);
+        vieilleCandidature.addConvocation(vieilleConvocation);
+
+        when(convocationRepository.findByEtudiantEmail("etudiant@test.com"))
+                .thenReturn(List.of(vieilleConvocation, convocation));
+
+        // Act
+        List<ConvocationDto> dtos = convocationService.getConvocationsAccepteesEtudiant("etudiant@test.com");
+
+        // Assert
+        assertEquals(1, dtos.size());
+        assertEquals(convocation.getId(), dtos.getFirst().id());
     }
 
     @Test
@@ -470,5 +575,18 @@ class ConvocationServiceTest {
                 convocationService.refuserConvocation(etudiant.getEmail(), convocation.getId(), "motif")
         );
         assertTrue(e.getMessage().contains("La convocation est deja resolue"));
+    }
+
+    @Test
+    void creerConvocation_candidatureDejaEmbauchee_lanceException() {
+        candidature.setStatut(StatutCandidature.EN_ATTENTE_SIGNATURE);
+        when(candidatureRepository.findById(candidature.getId())).thenReturn(Optional.of(candidature));
+
+        List<RendezVousDto> dtos = List.of(RendezVousDto.create(RendezVous.create("Virtuel", Instant.MAX)));
+
+        Exception exception = assertThrows(Exception.class, () ->
+                convocationService.creerConvocation(employeur.getEmail(), candidature.getId(), dtos, "Bienvenue"));
+
+        assertTrue(exception.getMessage().contains("état actuel"));
     }
 }

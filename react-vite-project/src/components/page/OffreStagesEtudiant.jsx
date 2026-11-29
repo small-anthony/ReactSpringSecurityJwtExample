@@ -4,22 +4,23 @@ import { useSearchParams } from "react-router-dom";
 import { AuthServiceContext } from "../../services/AuthService.tsx";
 import { getMesCandidatures, getOffresDisponibles } from "../../services/api/EtudiantService.js";
 import { getConvocationsEtudiant } from "../../services/api/ConvocationAPI.js";
-import { getAnneesContratsEtudiant, getContratsEtudiant } from "../../services/api/ContratAPI.js";
+import { getAnneesContratsEtudiant, getContratsEtudiant, choisirStageEtGenererContrat } from "../../services/api/ContratAPI.js";
 import ModalDetailOffre from "../modal/ModalDetailOffre.jsx";
+import ModalConfirmerChoixStage from "../modal/ModalConfirmerChoixStage.jsx";
 import ModalCvEtudiant from "../modal/ModalCvEtudiant.jsx";
 import EtudiantConvocations from "./EtudiantConvocations.jsx";
 import EtudiantContrats from "./EtudiantContrats.jsx";
 import TableauDeBordEtudiant, {
     construireActionsPrioritaires,
-    construireStatutParcours,
     estConvocationActive,
     extrairePremiereCandidature,
     obtenirStatutCandidature,
     trouverContratSigneActif
 } from "../widget/TableauDeBordEtudiant.jsx";
 import { DISCIPLINES } from "../../constants/disciplines";
-import { DUREES } from "../../constants/durees";
 import { useOffreFormater } from "../../hooks/useOffreFormater.js";
+import { usePagination } from "../../hooks/usePagination.js";
+import Pagination from "../widget/Pagination.jsx";
 import {
     AlertTriangle,
     Briefcase,
@@ -31,12 +32,14 @@ import {
     FileText,
     FilterX,
     LayoutDashboard,
+    Loader2,
     Search,
     X,
     XCircle
 } from "lucide-react";
 
 const MESSAGE_OFFRE_SUPPRIMEE = "L'offre a été supprimée par l'employeur";
+const MESSAGE_AUTRE_STAGE_CHOISI = "L'étudiant a choisi une autre offre de stage.";
 
 function resolveTabFromParam(param) {
     if (param === "convocations") return "convocations";
@@ -63,10 +66,64 @@ function contientTexte(texteSource, texteRecherche) {
 
 const ORDRE_STATUT_CANDIDATURE = {
     EMBAUCHEE: 0,
-    ACCEPTEE: 1,
-    EN_ATTENTE_REPONSE: 2,
-    EN_ATTENTE: 3,
-    REFUSEE: 4,
+    EN_ATTENTE_SIGNATURE: 1,
+    EN_ATTENTE_CHOIX_STAGE: 2,
+    EN_ATTENTE_ENTREVUE: 3,
+    EN_ATTENTE_CONFIRMATION_ENTREVUE: 4,
+    ENTREVUE_REFUSEE: 5,
+    EN_ATTENTE_CONVOCATION: 6,
+    REFUSEE: 7,
+};
+
+const BADGE_STATUT_CANDIDATURE = {
+    EN_ATTENTE_CONVOCATION: {
+        classes: "bg-slate-100 text-slate-700 border-slate-200",
+        Icon: Clock,
+        iconClass: "text-slate-500",
+        labelKey: "candidature_etudiant.status.EN_ATTENTE_CONVOCATION"
+    },
+    EN_ATTENTE_CONFIRMATION_ENTREVUE: {
+        classes: "bg-amber-100 text-amber-800 border-amber-200",
+        Icon: Calendar,
+        iconClass: "text-amber-600",
+        labelKey: "candidature_etudiant.status.EN_ATTENTE_CONFIRMATION_ENTREVUE"
+    },
+    ENTREVUE_REFUSEE: {
+        classes: "bg-orange-100 text-orange-800 border-orange-200",
+        Icon: XCircle,
+        iconClass: "text-orange-600",
+        labelKey: "candidature_etudiant.status.ENTREVUE_REFUSEE"
+    },
+    EN_ATTENTE_ENTREVUE: {
+        classes: "bg-indigo-100 text-indigo-800 border-indigo-200",
+        Icon: Calendar,
+        iconClass: "text-indigo-600",
+        labelKey: "candidature_etudiant.status.EN_ATTENTE_ENTREVUE"
+    },
+    EN_ATTENTE_CHOIX_STAGE: {
+        classes: "bg-blue-100 text-blue-800 border-blue-200",
+        Icon: CheckCircle2,
+        iconClass: "text-blue-600",
+        labelKey: "candidature_etudiant.status.EN_ATTENTE_CHOIX_STAGE"
+    },
+    EN_ATTENTE_SIGNATURE: {
+        classes: "bg-amber-100 text-amber-800 border-amber-200",
+        Icon: Clock,
+        iconClass: "text-amber-600",
+        labelKey: "etudiant_dashboard.applications.status_contract_to_sign"
+    },
+    EMBAUCHEE: {
+        classes: "bg-emerald-100 text-emerald-800 border-emerald-200",
+        Icon: CheckCircle2,
+        iconClass: "text-emerald-600",
+        labelKey: "candidature_etudiant.badge_EMBAUCHEE"
+    },
+    REFUSEE: {
+        classes: "bg-rose-100 text-rose-800 border-rose-200",
+        Icon: XCircle,
+        iconClass: "text-rose-600",
+        labelKey: "etudiant_dashboard.applications.status_refused"
+    }
 };
 
 export default function OffreStagesEtudiant() {
@@ -74,7 +131,7 @@ export default function OffreStagesEtudiant() {
     const authService = useContext(AuthServiceContext);
     const userData = authService.getUserData();
     const prenomEtudiant = userData ? userData.firstName : null;
-    const { traduireDiscipline, traduireDuree, formaterSalaire } = useOffreFormater();
+    const { traduireDiscipline, formaterSalaire } = useOffreFormater();
     const [searchParams, setSearchParams] = useSearchParams();
     const tabFromUrl = searchParams.get("tab");
     const uploadCvFromUrl = searchParams.get("uploadCv") === "true";
@@ -97,15 +154,26 @@ export default function OffreStagesEtudiant() {
         openUpload: null
     });
     const [offreSelectionnee, setOffreSelectionnee] = useState(null);
+    const [choosingCandidatureId, setChoosingCandidatureId] = useState(null);
+    const [stageAConfirmer, setStageAConfirmer] = useState(null);
     const [recherche, setRecherche] = useState("");
     const [filtreEntreprise, setFiltreEntreprise] = useState("");
     const [filtreDiscipline, setFiltreDiscipline] = useState("");
-    const [filtreDuree, setFiltreDuree] = useState("");
 
     const currentLocale = determinerLocale(i18n);
 
     const formatShortDate = (dateStr) => {
         if (!dateStr) return "";
+        if (typeof dateStr === "string" && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+            const [y, m, day] = dateStr.split("-").map(Number);
+            const localDate = new Date(y, m - 1, day);
+            if (Number.isNaN(localDate.getTime())) return dateStr;
+            return localDate.toLocaleDateString(currentLocale, {
+                day: "numeric",
+                month: "short",
+                year: "numeric"
+            });
+        }
         const d = new Date(dateStr);
         if (Number.isNaN(d.getTime())) return dateStr;
         return d.toLocaleDateString(currentLocale, {
@@ -117,9 +185,11 @@ export default function OffreStagesEtudiant() {
         });
     };
 
-    const chargerDonnees = async () => {
+    const chargerDonnees = async ({ silent = false } = {}) => {
         try {
-            setLoading(true);
+            if (!silent) {
+                setLoading(true);
+            }
             setErreur(null);
             const authHeader = authService.buildAuthHeader();
 
@@ -178,7 +248,9 @@ export default function OffreStagesEtudiant() {
         } catch {
             setErreur(t("offres_etudiant.error_fetch"));
         } finally {
-            setLoading(false);
+            if (!silent) {
+                setLoading(false);
+            }
         }
     };
 
@@ -226,6 +298,29 @@ export default function OffreStagesEtudiant() {
         }
     };
 
+    const handleChoisirStageSucces = async () => {
+        setOffreSelectionnee(null);
+        await chargerDonnees();
+        changerOnglet("contrats");
+    };
+
+    const handleConfirmerChoisirStage = async () => {
+        const candidatureId = stageAConfirmer?.candidatureId;
+        if (!candidatureId) return;
+        try {
+            setChoosingCandidatureId(candidatureId);
+            setErreur(null);
+            await choisirStageEtGenererContrat(candidatureId, authService.buildAuthHeader());
+            setStageAConfirmer(null);
+            await handleChoisirStageSucces();
+        } catch (err) {
+            setStageAConfirmer(null);
+            setErreur((err && err.message) || t("candidature_etudiant.choose_stage_error"));
+        } finally {
+            setChoosingCandidatureId(null);
+        }
+    };
+
     const offresDisponiblesNonPostulees = useMemo(() => {
         return offres.filter((o) => !idsOffresPostulees.has(o.id));
     }, [offres, idsOffresPostulees]);
@@ -263,35 +358,11 @@ export default function OffreStagesEtudiant() {
 
     const candidaturesEmbauchees = useMemo(() => {
         return mesCandidaturesOffres.filter(
-            (offre) => obtenirStatutCandidature(offre, candidaturesParOffre, contrats) === "EMBAUCHEE"
+            (offre) => ["EN_ATTENTE_CHOIX_STAGE", "EN_ATTENTE_SIGNATURE", "EMBAUCHEE"].includes(
+                obtenirStatutCandidature(offre, candidaturesParOffre, contrats)
+            )
         );
     }, [mesCandidaturesOffres, candidaturesParOffre, contrats]);
-
-    const journeyStatus = useMemo(() => {
-        return construireStatutParcours({
-            contratsASigner,
-            contratSigneActif,
-            candidaturesEmbauchees,
-            convocationsEnAttente,
-            convocationsConfirmees,
-            cvState,
-            mesCandidaturesOffres,
-            candidaturesParOffre,
-            contrats,
-            t
-        });
-    }, [
-        contratsASigner,
-        contratSigneActif,
-        candidaturesEmbauchees,
-        convocationsEnAttente,
-        convocationsConfirmees,
-        cvState,
-        mesCandidaturesOffres,
-        candidaturesParOffre,
-        contrats,
-        t
-    ]);
 
     const actionsPrioritaires = useMemo(() => {
         return construireActionsPrioritaires({
@@ -329,15 +400,6 @@ export default function OffreStagesEtudiant() {
         return [...new Set([...predefined, ...fromOffers])].sort();
     }, [offres]);
 
-    const dureesUniques = useMemo(() => {
-        const fromOffers = offres.map((o) => o.duree).filter(Boolean);
-        return [...new Set([...DUREES, ...fromOffers])].sort((a, b) => {
-            const numA = parseInt(a, 10) || 0;
-            const numB = parseInt(b, 10) || 0;
-            return numA - numB;
-        });
-    }, [offres]);
-
     const offresEmbauchees = useMemo(
         () => mesCandidaturesOffres.filter((o) => candidaturesParOffre[o.id]?.statut === "EMBAUCHEE"),
         [mesCandidaturesOffres, candidaturesParOffre]
@@ -347,8 +409,8 @@ export default function OffreStagesEtudiant() {
         const listeBase = ongletActif === "mes_candidatures" ? mesCandidaturesOffres : offres;
         const texteRecherche = recherche.toLowerCase();
 
-        return listeBase.filter((offre) => {
-            const { id, titre, nomEntreprise, description, discipline, duree } = offre;
+        const filtrees = listeBase.filter((offre) => {
+            const { id, titre, nomEntreprise, description, discipline } = offre;
             if (ongletActif === "toutes" && idsOffresPostulees.has(id)) {
                 return false;
             }
@@ -365,37 +427,74 @@ export default function OffreStagesEtudiant() {
             const correspondDiscipline =
                 !filtreDiscipline || discipline === filtreDiscipline;
 
-            const correspondDuree =
-                !filtreDuree || duree === filtreDuree;
-
             return (
                 correspondRecherche &&
                 correspondEntreprise &&
-                correspondDiscipline &&
-                correspondDuree
+                correspondDiscipline
             );
         });
+
+        if (ongletActif === "mes_candidatures") {
+            return filtrees.sort((a, b) => {
+                const statutA = obtenirStatutCandidature(a, candidaturesParOffre, contrats);
+                const statutB = obtenirStatutCandidature(b, candidaturesParOffre, contrats);
+                const contratRefuseA = contrats.some((c) => c.offreStageId === a.id && c.statut === "REFUSE");
+                const contratRefuseB = contrats.some((c) => c.offreStageId === b.id && c.statut === "REFUSE");
+                const prioriteA = contratRefuseA ? 8 : (ORDRE_STATUT_CANDIDATURE[statutA] ?? 99);
+                const prioriteB = contratRefuseB ? 8 : (ORDRE_STATUT_CANDIDATURE[statutB] ?? 99);
+                if (prioriteA !== prioriteB) return prioriteA - prioriteB;
+                return Number(b.id || 0) - Number(a.id || 0);
+            });
+        }
+
+        return filtrees.sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
     }, [
         offres,
         mesCandidaturesOffres,
         idsOffresPostulees,
+        candidaturesParOffre,
+        contrats,
         recherche,
         filtreEntreprise,
         filtreDiscipline,
-        filtreDuree,
         ongletActif
     ]);
 
+    const {
+        page,
+        setPage,
+        pageSize,
+        setPageSize,
+        totalItems,
+        totalPages,
+        paginatedItems: offresPaginees
+    } = usePagination(
+        offresFiltrees,
+        9,
+        [ongletActif, recherche, filtreEntreprise, filtreDiscipline]
+    );
+
     const aDesFiltresActifs = Boolean(
-        recherche || filtreEntreprise || filtreDiscipline || filtreDuree
+        recherche || filtreEntreprise || filtreDiscipline
     );
 
     const reinitialiserFiltres = () => {
         setRecherche("");
         setFiltreEntreprise("");
         setFiltreDiscipline("");
-        setFiltreDuree("");
     };
+
+    const aContratActif = useMemo(
+        () => contrats.some((c) => c && c.statut !== "REFUSE"),
+        [contrats]
+    );
+
+    const aStageEnCoursOuTrouve = useMemo(() => {
+        if (aDejaContratSigne || aContratActif) return true;
+        return Object.values(candidaturesParOffre).some(
+            (c) => c && (c.statut === "EN_ATTENTE_SIGNATURE" || c.statut === "EMBAUCHEE")
+        );
+    }, [aDejaContratSigne, aContratActif, candidaturesParOffre]);
 
     const getCandidatureBadge = (offreId) => {
         const contratAssocie = contrats.find(
@@ -423,44 +522,16 @@ export default function OffreStagesEtudiant() {
         }
 
         const cand = candidaturesParOffre[offreId];
-        const statut = cand && cand.statut ? cand.statut : "EN_ATTENTE";
+        const statut = cand && cand.statut ? cand.statut : "EN_ATTENTE_CONVOCATION";
+        const badgeConfig = contratAssocie && !contratAssocie.signeParEtudiant
+            ? BADGE_STATUT_CANDIDATURE.EN_ATTENTE_SIGNATURE
+            : BADGE_STATUT_CANDIDATURE[statut] || BADGE_STATUT_CANDIDATURE.EN_ATTENTE_CONVOCATION;
+        const { classes, Icon, iconClass, labelKey } = badgeConfig;
 
-        if (statut === "EMBAUCHEE") {
-            if (contratAssocie && !contratAssocie.signeParEtudiant) {
-                return (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-200">
-                        <Clock className="w-3 h-3 text-amber-600" />
-                        {t("etudiant_dashboard.applications.status_contract_to_sign")}
-                    </span>
-                );
-            }
-            return (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-100 text-blue-800 border border-blue-200">
-                    <Clock className="w-3 h-3 text-blue-600" />
-                    {t("etudiant_dashboard.applications.status_selected")}
-                </span>
-            );
-        }
-        if (statut === "ACCEPTE" || statut === "ACCEPTEE") {
-            return (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
-                    <Calendar className="w-3 h-3 text-indigo-600" />
-                    {t("etudiant_dashboard.applications.status_interview")}
-                </span>
-            );
-        }
-        if (statut === "REFUSEE" || statut === "REFUSE") {
-            return (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-800 border border-rose-200">
-                    <XCircle className="w-3 h-3 text-rose-600" />
-                    {t("etudiant_dashboard.applications.status_refused")}
-                </span>
-            );
-        }
         return (
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-200">
-                <Clock className="w-3 h-3 text-slate-500" />
-                {t("etudiant_dashboard.applications.status_pending")}
+            <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold border ${classes}`}>
+                <Icon className={`w-3 h-3 ${iconClass}`} />
+                {t(labelKey)}
             </span>
         );
     };
@@ -479,19 +550,11 @@ export default function OffreStagesEtudiant() {
             <div className="max-w-6xl mx-auto space-y-6">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-1">
                     <div className="space-y-1">
-                        <div className="flex items-center gap-2.5 flex-wrap">
-                            <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-                                {prenomEtudiant
-                                    ? t("etudiant_dashboard.greeting", { name: prenomEtudiant })
-                                    : t("etudiant_dashboard.greeting_default")}
-                            </h1>
-                            <span
-                                className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold border ${journeyStatus.tone}`}
-                            >
-                                <span className={`w-2 h-2 rounded-full ${journeyStatus.dot}`} />
-                                <span>{journeyStatus.label}</span>
-                            </span>
-                        </div>
+                        <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+                            {prenomEtudiant
+                                ? t("etudiant_dashboard.greeting", { name: prenomEtudiant })
+                                : t("etudiant_dashboard.greeting_default")}
+                        </h1>
                         <p className="text-sm text-slate-500">
                             {t("etudiant_dashboard.subtitle_question")}
                         </p>
@@ -515,7 +578,7 @@ export default function OffreStagesEtudiant() {
                         <LayoutDashboard className="w-4 h-4" strokeWidth={1.75} />
                         <span>{t("etudiant_dashboard.tabs.dashboard")}</span>
                         {nombreActionsUrgentes > 0 && (
-                            <span className="px-1.5 py-0.5 text-[11px] font-bold rounded-full bg-rose-100 text-rose-700">
+                            <span className="px-1.5 py-0.5 text-[11px] font-bold rounded-full bg-amber-100 text-amber-800">
                                 {nombreActionsUrgentes}
                             </span>
                         )}
@@ -529,9 +592,6 @@ export default function OffreStagesEtudiant() {
                     >
                         <Compass className="w-4 h-4" strokeWidth={1.75} />
                         <span>{t("etudiant_dashboard.tabs.explore")}</span>
-                        <span className="px-1.5 py-0.5 text-[11px] font-semibold rounded-full bg-slate-200/80 text-slate-700">
-                            {offresDisponiblesNonPostulees.length}
-                        </span>
                     </button>
 
                     <button
@@ -543,7 +603,7 @@ export default function OffreStagesEtudiant() {
                         <Briefcase className="w-4 h-4" strokeWidth={1.75} />
                         <span>{t("etudiant_dashboard.tabs.applications")}</span>
                         {mesCandidaturesOffres.length > 0 && (
-                            <span className="px-1.5 py-0.5 text-[11px] font-semibold rounded-full bg-slate-200/80 text-slate-700">
+                            <span className="px-1.5 py-0.5 text-[11px] font-bold rounded-full bg-amber-100 text-amber-800">
                                 {mesCandidaturesOffres.length}
                             </span>
                         )}
@@ -573,7 +633,7 @@ export default function OffreStagesEtudiant() {
                         <FileText className="w-4 h-4" strokeWidth={1.75} />
                         <span>{t("etudiant_dashboard.tabs.stage")}</span>
                         {countPendingContrats > 0 && (
-                            <span className="px-1.5 py-0.5 text-[11px] font-bold rounded-full bg-blue-100 text-blue-800">
+                            <span className="px-1.5 py-0.5 text-[11px] font-bold rounded-full bg-amber-100 text-amber-800">
                                 {countPendingContrats}
                             </span>
                         )}
@@ -590,6 +650,7 @@ export default function OffreStagesEtudiant() {
                 {ongletActif === "convocations" ? (
                     <EtudiantConvocations
                         embedMode={true}
+                        initialConvocations={convocations}
                         onPendingCountChange={(pending, updatedList) => {
                             setCountPendingConvocations(pending);
                             if (Array.isArray(updatedList)) {
@@ -600,6 +661,8 @@ export default function OffreStagesEtudiant() {
                 ) : ongletActif === "contrats" ? (
                     <EtudiantContrats
                         embedMode={true}
+                        initialContrats={contrats}
+                        onContratUpdated={() => chargerDonnees({ silent: true })}
                         onPendingCountChange={(restant, signed, updatedContrat) => {
                             setCountPendingContrats(restant);
                             if (typeof signed === "boolean") {
@@ -632,7 +695,6 @@ export default function OffreStagesEtudiant() {
                         aTrouveStage={aTrouveStage}
                         renderCandidatureBadge={getCandidatureBadge}
                         traduireDiscipline={traduireDiscipline}
-                        traduireDuree={traduireDuree}
                         formatShortDate={formatShortDate}
                         changerOnglet={changerOnglet}
                         onSelectionnerOffre={setOffreSelectionnee}
@@ -665,7 +727,7 @@ export default function OffreStagesEtudiant() {
                                     )}
                                 </div>
 
-                                <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                                     <select
                                         value={filtreEntreprise}
                                         onChange={({ target }) => setFiltreEntreprise(target.value)}
@@ -688,19 +750,6 @@ export default function OffreStagesEtudiant() {
                                         {disciplinesUniques.map((discipline) => (
                                             <option key={discipline} value={discipline}>
                                                 {traduireDiscipline(discipline)}
-                                            </option>
-                                        ))}
-                                    </select>
-
-                                    <select
-                                        value={filtreDuree}
-                                        onChange={({ target }) => setFiltreDuree(target.value)}
-                                        className="ds-input py-2 text-xs"
-                                    >
-                                        <option value="">{t("offres_etudiant.all_durations")}</option>
-                                        {dureesUniques.map((duree) => (
-                                            <option key={duree} value={duree}>
-                                                {traduireDuree(duree)}
                                             </option>
                                         ))}
                                     </select>
@@ -759,23 +808,32 @@ export default function OffreStagesEtudiant() {
                             </div>
                         ) : (
                             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                                {offresFiltrees.map((offre) => {
+                                {offresPaginees.map((offre) => {
                                     const {
                                         id,
                                         discipline,
-                                        duree,
                                         titre,
                                         nomEntreprise,
                                         salaire,
-                                        description
+                                        description,
+                                        dateDebut,
+                                        dateFin
                                     } = offre;
                                     const candidature = candidaturesParOffre[id];
                                     const statutCandidature = candidature ? candidature.statut : null;
                                     const messageReponse = candidature ? candidature.messageReponse : null;
+                                    const estAutreStageChoisi = messageReponse === MESSAGE_AUTRE_STAGE_CHOISI;
+                                    const aContratRefuse = contrats.some(
+                                        (c) =>
+                                            (c.offreId === id || String(c.offreId) === String(id)) &&
+                                            c.statut === "REFUSE"
+                                    );
                                     const texteRefus =
                                         messageReponse === MESSAGE_OFFRE_SUPPRIMEE
                                             ? t("candidature_etudiant.offer_deleted")
-                                            : messageReponse || t("candidature_etudiant.status.REFUSEE");
+                                            : estAutreStageChoisi
+                                                ? t("candidature_etudiant.other_stage_chosen")
+                                                : messageReponse || t("candidature_etudiant.status.REFUSEE");
 
                                     return (
                                         <article
@@ -790,11 +848,6 @@ export default function OffreStagesEtudiant() {
                                                                 <span className="truncate">
                                                                     {traduireDiscipline(discipline)}
                                                                 </span>
-                                                            </span>
-                                                        )}
-                                                        {duree && (
-                                                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-lg text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200 shrink-0">
-                                                                <span>{traduireDuree(duree)}</span>
                                                             </span>
                                                         )}
                                                     </div>
@@ -820,14 +873,25 @@ export default function OffreStagesEtudiant() {
                                                     <p className="text-xs text-slate-500 line-clamp-2 leading-relaxed pt-1 break-words">
                                                         {description}
                                                     </p>
+                                                    {(dateDebut || dateFin) && (
+                                                        <p className="text-xs font-medium text-slate-600 flex items-center gap-1.5 pt-1">
+                                                            <Calendar className="w-3.5 h-3.5 text-blue-600 shrink-0" strokeWidth={1.5} />
+                                                            <span>
+                                                                {dateDebut && dateFin
+                                                                    ? `${formatShortDate(dateDebut)} → ${formatShortDate(dateFin)}`
+                                                                    : formatShortDate(dateDebut || dateFin)}
+                                                            </span>
+                                                        </p>
+                                                    )}
                                                 </div>
                                             </div>
 
                                             {ongletActif === "mes_candidatures" &&
-                                                statutCandidature === "REFUSEE" && (
+                                                statutCandidature === "REFUSEE" &&
+                                                (!aContratRefuse || estAutreStageChoisi) && (
                                                     <div className="pb-3">
-                                                        <p className="text-xs text-rose-600 flex items-center gap-1.5 font-medium">
-                                                            <XCircle className="w-3.5 h-3.5 shrink-0 text-rose-500" />
+                                                        <p className={`text-xs flex items-center gap-1.5 font-medium ${estAutreStageChoisi ? "text-slate-600" : "text-rose-600"}`}>
+                                                            <XCircle className={`w-3.5 h-3.5 shrink-0 ${estAutreStageChoisi ? "text-slate-400" : "text-rose-500"}`} />
                                                             <span className="line-clamp-1">
                                                                 {texteRefus}
                                                             </span>
@@ -836,22 +900,39 @@ export default function OffreStagesEtudiant() {
                                                 )}
 
                                             {ongletActif === "mes_candidatures" &&
-                                                contrats.some(
-                                                    (c) =>
-                                                        (c.offreId === id || String(c.offreId) === String(id)) &&
-                                                        c.statut === "REFUSE"
-                                                ) && (
-                                                    <div className="pb-3">
-                                                        <p className="text-xs text-slate-500 flex items-center gap-1.5 font-medium">
-                                                            <XCircle className="w-3.5 h-3.5 shrink-0 text-slate-400" />
-                                                            <span className="line-clamp-1">
-                                                                {t("contrats_etudiant.refused_badge_text")}
-                                                            </span>
-                                                        </p>
-                                                    </div>
+                                                statutCandidature === "EN_ATTENTE_CHOIX_STAGE" &&
+                                                aStageEnCoursOuTrouve &&
+                                                !aDejaContratSigne && (
+                                                    <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                                                        {t("candidature_etudiant.other_contract_pending_notice")}
+                                                    </p>
                                                 )}
 
-                                            <div className="pt-3 border-t border-slate-100 flex items-center justify-end">
+                                            <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2 flex-wrap">
+                                                {ongletActif === "mes_candidatures" &&
+                                                    statutCandidature === "EN_ATTENTE_CHOIX_STAGE" &&
+                                                    !aStageEnCoursOuTrouve &&
+                                                    candidature?.id && (
+                                                        <button
+                                                            type="button"
+                                                            id={`btn-choisir-stage-${candidature.id}`}
+                                                            onClick={() => setStageAConfirmer({ offre, candidatureId: candidature.id })}
+                                                            disabled={Boolean(choosingCandidatureId)}
+                                                            className="btn-primary bg-emerald-600 hover:bg-emerald-700 w-full sm:w-auto text-xs py-2 px-4"
+                                                        >
+                                                            {choosingCandidatureId === candidature.id ? (
+                                                                <>
+                                                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                                                    <span>{t("candidature_etudiant.choosing_stage")}</span>
+                                                                </>
+                                                            ) : (
+                                                                <>
+                                                                    <CheckCircle2 className="w-3.5 h-3.5" />
+                                                                    <span>{t("candidature_etudiant.btn_choose_stage")}</span>
+                                                                </>
+                                                            )}
+                                                        </button>
+                                                    )}
                                                 <button
                                                     type="button"
                                                     onClick={() => setOffreSelectionnee(offre)}
@@ -869,6 +950,15 @@ export default function OffreStagesEtudiant() {
                                 })}
                             </div>
                         )}
+                        <Pagination
+                            page={page}
+                            totalItems={totalItems}
+                            totalPages={totalPages}
+                            pageSize={pageSize}
+                            onPageChange={setPage}
+                            onPageSizeChange={setPageSize}
+                            pageSizeOptions={[9, 18, 36]}
+                        />
                     </div>
                 )}
             </div>
@@ -879,7 +969,21 @@ export default function OffreStagesEtudiant() {
                 aPostule={aPostuleOffreSelectionnee}
                 candidature={candidatureOffreSelectionnee}
                 onPostulerSucces={handlePostulerSucces}
+                onChoisirStageSucces={handleChoisirStageSucces}
+                aDejaStageChoisi={aStageEnCoursOuTrouve}
                 contrats={contrats}
+            />
+
+            <ModalConfirmerChoixStage
+                isOpen={Boolean(stageAConfirmer)}
+                offre={stageAConfirmer?.offre}
+                onClose={() => {
+                    if (!choosingCandidatureId) {
+                        setStageAConfirmer(null);
+                    }
+                }}
+                onConfirm={handleConfirmerChoisirStage}
+                loading={Boolean(choosingCandidatureId)}
             />
         </div>
     );

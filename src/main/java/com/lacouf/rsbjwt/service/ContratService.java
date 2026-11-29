@@ -2,18 +2,23 @@ package com.lacouf.rsbjwt.service;
 
 import com.lacouf.rsbjwt.model.*;
 import com.lacouf.rsbjwt.model.ENUM.StatutCandidature;
+import com.lacouf.rsbjwt.model.ENUM.StatutConvocation;
 import com.lacouf.rsbjwt.model.auth.Role;
 import com.lacouf.rsbjwt.model.embeddable.Signature;
 import com.lacouf.rsbjwt.presentation.RequestDto.CreationContratRequest;
 import com.lacouf.rsbjwt.repository.CandidatureRepository;
 import com.lacouf.rsbjwt.repository.ContratRepository;
+import com.lacouf.rsbjwt.repository.GestionnaireRepository;
 import com.lacouf.rsbjwt.repository.UserAppRepository;
 import com.lacouf.rsbjwt.service.dto.CandidaturePourContratDto;
 import com.lacouf.rsbjwt.service.dto.ContratDto;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -22,6 +27,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Supplier;
 import com.lacouf.rsbjwt.model.ENUM.StatutContrat;
 import com.lacouf.rsbjwt.util.AcademicSessionUtils;
 
@@ -32,13 +38,26 @@ public class ContratService {
     private final ContratRepository contratRepository;
     private final CandidatureRepository candidatureRepository;
     private final UserAppRepository userAppRepository;
+    private final GestionnaireRepository gestionnaireRepository;
+    private final NotificationService notificationService;
+
+    @Autowired
+    public ContratService(ContratRepository contratRepository,
+                          CandidatureRepository candidatureRepository,
+                          UserAppRepository userAppRepository,
+                          GestionnaireRepository gestionnaireRepository,
+                          NotificationService notificationService) {
+        this.contratRepository = contratRepository;
+        this.candidatureRepository = candidatureRepository;
+        this.userAppRepository = userAppRepository;
+        this.gestionnaireRepository = gestionnaireRepository;
+        this.notificationService = notificationService;
+    }
 
     public ContratService(ContratRepository contratRepository,
                           CandidatureRepository candidatureRepository,
                           UserAppRepository userAppRepository) {
-        this.contratRepository = contratRepository;
-        this.candidatureRepository = candidatureRepository;
-        this.userAppRepository = userAppRepository;
+        this(contratRepository, candidatureRepository, userAppRepository, null, null);
     }
 
     private record EtudiantEmployeurAnnee(Long etudiantId, Long employeurId, int annee) {
@@ -52,8 +71,8 @@ public class ContratService {
     @Transactional(readOnly = true)
     public List<CandidaturePourContratDto> getCandidaturesPourContrat(Integer annee) {
         List<Candidature> candidatures = new ArrayList<>();
+        candidatures.addAll(candidatureRepository.findByStatut(StatutCandidature.EN_ATTENTE_CHOIX_STAGE));
         candidatures.addAll(candidatureRepository.findByStatut(StatutCandidature.EMBAUCHEE));
-        candidatures.addAll(candidatureRepository.findByStatut(StatutCandidature.ACCEPTEE));
 
         List<Candidature> distinctCandidatures = candidatures.stream().distinct().toList();
         Set<EtudiantEmployeurAnnee> contratsExistants = new HashSet<>();
@@ -98,19 +117,18 @@ public class ContratService {
         Candidature candidature = candidatureRepository.findById(request.candidatureId())
                 .orElseThrow(() -> new Exception("Candidature introuvable avec l'identifiant : " + request.candidatureId()));
 
-        if (candidature.getStatut() != StatutCandidature.EMBAUCHEE && candidature.getStatut() != StatutCandidature.ACCEPTEE) {
-            throw new Exception("L'étudiant n'a pas été embauché par l'employeur, impossible de créer un contrat.");
+        int annee = candidature.getOffreStage() != null
+                ? candidature.getOffreStage().getAnnee()
+                : AcademicSessionUtils.getAnneeActuelle();
+        if (annee < AcademicSessionUtils.getAnneeActuelle()) {
+            throw new Exception("Impossible de créer un contrat pour une ancienne session.");
         }
 
-        if (contratRepository.existsByCandidatureId(candidature.getId())) {
-            throw new Exception("Un contrat existe dans pour cet étudiant et cet employeur.");
-        }
-
-        byte[] documentData = ContratPdfGenerator.generer(candidature, request, resoudreNomGestionnaire(gestionnaireEmail));
+        validerEligibiliteCandidature(candidature);
+        validerAbsenceAutreStageActif(candidature, annee);
 
         Contrat contrat = new Contrat(
                 candidature,
-                documentData,
                 request.dateDebut(),
                 request.dateFin(),
                 request.horaire().trim(),
@@ -118,7 +136,71 @@ public class ContratService {
                 request.descriptionTaches().trim(),
                 request.conditions().trim());
 
-        return ContratDto.create(contratRepository.save(contrat));
+        return finaliserCreationContrat(candidature, contrat, annee);
+    }
+
+    public ContratDto genererContratAutomatique(Long candidatureId) throws Exception {
+        Candidature candidature = candidatureRepository.findById(candidatureId)
+                .orElseThrow(() -> new Exception("Candidature introuvable avec l'identifiant : " + candidatureId));
+
+        validerEligibiliteCandidature(candidature);
+
+        OffreStage offre = candidature.getOffreStage();
+        int annee = offre != null ? offre.getAnnee() : AcademicSessionUtils.getAnneeActuelle();
+        if (annee < AcademicSessionUtils.getAnneeActuelle()) {
+            throw new Exception("Impossible de générer un contrat pour une ancienne session.");
+        }
+        validerAbsenceAutreStageActif(candidature, annee);
+        LocalDate dateDebut = (offre != null && offre.getDateDebut() != null)
+                ? offre.getDateDebut()
+                : LocalDate.of(annee, 3, 2);
+        LocalDate dateFin = (offre != null && offre.getDateFin() != null && offre.getDateFin().isAfter(dateDebut))
+                ? offre.getDateFin()
+                : dateDebut.plusWeeks(12);
+        String horaire = "Du lundi au vendredi, 9h à 17h (35h/semaine)";
+        String salaire = (offre != null && !estVide(offre.getSalaire())) ? offre.getSalaire().trim() : "Non spécifié";
+        String descriptionTaches = (offre != null && !estVide(offre.getDescription()))
+                ? offre.getDescription().trim()
+                : (offre != null && !estVide(offre.getTitre()) ? offre.getTitre().trim() : "Stage en informatique");
+        String conditions = (offre != null && !estVide(offre.getExigences()))
+                ? offre.getExigences().trim()
+                : "Conditions standards du milieu de stage.";
+
+        Contrat contrat = new Contrat(
+                candidature,
+                dateDebut,
+                dateFin,
+                horaire,
+                salaire,
+                descriptionTaches,
+                conditions);
+
+        return finaliserCreationContrat(candidature, contrat, annee);
+    }
+
+    private ContratDto finaliserCreationContrat(Candidature candidature, Contrat contrat, int annee) {
+        candidature.setStatut(StatutCandidature.EN_ATTENTE_SIGNATURE);
+        candidatureRepository.save(candidature);
+        Contrat savedContrat = contratRepository.save(contrat);
+        notifierCreationContrat(candidature, savedContrat);
+        refuserAutresCandidaturesEtContratsEtudiant(candidature, candidature.getEtudiant(), annee, savedContrat);
+        return ContratDto.create(savedContrat);
+    }
+
+    private void notifierCreationContrat(Candidature candidature, Contrat savedContrat) {
+        if (notificationService == null || candidature == null) {
+            return;
+        }
+        if (candidature.getEtudiant() != null && candidature.getEtudiant().getId() != null) {
+            notificationService.pushNotification(
+                    Notification.contratCreatedForEtudiant(savedContrat),
+                    candidature.getEtudiant().getId());
+        }
+        if (candidature.getEmployeur() != null && candidature.getEmployeur().getId() != null) {
+            notificationService.pushNotification(
+                    Notification.contratCreatedForEmployeur(savedContrat),
+                    candidature.getEmployeur().getId());
+        }
     }
 
     public ContratDto signerContrat(Long contratId, String actorEmail, MultipartFile signatureFile) throws Exception {
@@ -143,11 +225,24 @@ public class ContratService {
         }
         validerSignatairePourContrat(contrat, utilisateur);
         contrat.signer(signature);
+        if (contrat.getStatut() == StatutContrat.COMPLETE && contrat.getCandidature() != null) {
+            contrat.getCandidature().setStatut(StatutCandidature.EMBAUCHEE);
+            candidatureRepository.save(contrat.getCandidature());
+        }
 
-        byte[] pdfMisAJour = ContratPdfGenerator.mettreAJour(contrat, getNomGestionnaire());
-        contrat.setData(pdfMisAJour);
+        Contrat contratSauvegarde = contratRepository.save(contrat);
+        if (utilisateur instanceof Etudiant etudiant && contrat.getCandidature() != null) {
+            int anneeContrat = contrat.getOffreStage() != null
+                    ? contrat.getOffreStage().getAnnee()
+                    : AcademicSessionUtils.getAnneeActuelle();
+            refuserAutresCandidaturesEtContratsEtudiant(contrat.getCandidature(), etudiant, anneeContrat, contratSauvegarde);
+        }
+        if (!(utilisateur instanceof Gestionnaire)
+                && contratSauvegarde.getStatut() == StatutContrat.SIGNE_PAR_ETUDIANT_ET_EMPLOYEUR) {
+            notifierGestionnaires(() -> Notification.contratPretPourSignatureGestionnaire(contratSauvegarde));
+        }
 
-        return ContratDto.create(contratRepository.save(contrat));
+        return ContratDto.create(contratSauvegarde);
     }
 
     public ContratDto rejeterContrat(Long contratId, String actorEmail) throws Exception {
@@ -159,7 +254,24 @@ public class ContratService {
 
         validerSignatairePourRejet(contrat, utilisateur);
         contrat.rejeter(utilisateur);
-        return ContratDto.create(contratRepository.save(contrat));
+        if (contrat.getCandidature() != null) {
+            contrat.getCandidature().setStatut(StatutCandidature.REFUSEE);
+            candidatureRepository.save(contrat.getCandidature());
+        }
+        Contrat contratSauvegarde = contratRepository.save(contrat);
+        if (utilisateur instanceof Etudiant || utilisateur instanceof Employeur) {
+            notifierGestionnaires(() -> Notification.contratRefuse(contratSauvegarde));
+        }
+        return ContratDto.create(contratSauvegarde);
+    }
+
+    private void notifierGestionnaires(Supplier<Notification> notificationFactory) {
+        if (notificationService == null || gestionnaireRepository == null) {
+            return;
+        }
+        gestionnaireRepository.findAll().forEach(gestionnaire ->
+                notificationService.pushNotification(notificationFactory.get(), gestionnaire.getId())
+        );
     }
 
     @Transactional(readOnly = true)
@@ -183,7 +295,7 @@ public class ContratService {
     public byte[] getContratPdf(Long id) throws Exception {
         Contrat contrat = contratRepository.findById(id)
                 .orElseThrow(() -> new Exception("Contrat introuvable avec l'identifiant : " + id));
-        return contrat.getData();
+        return ContratPdfGenerator.generer(contrat, getNomGestionnaire());
     }
 
     @Transactional(readOnly = true)
@@ -262,13 +374,86 @@ public class ContratService {
         return valeur == null || valeur.isBlank();
     }
 
-    private String resoudreNomGestionnaire(String email) {
-        if (estVide(email)) {
-            return getNomGestionnaire();
+    private void validerEligibiliteCandidature(Candidature candidature) throws Exception {
+        if (candidature.getStatut() != StatutCandidature.EN_ATTENTE_CHOIX_STAGE
+                && candidature.getStatut() != StatutCandidature.EMBAUCHEE) {
+            throw new Exception("L'étudiant n'a pas été embauché par l'employeur, impossible de créer un contrat.");
         }
-        return userAppRepository.findUserAppByEmail(email)
-                .map(u -> u.getFirstName() + " " + u.getLastName())
-                .orElseGet(this::getNomGestionnaire);
+        if (contratRepository.existsByCandidatureId(candidature.getId())) {
+            throw new Exception("Un contrat existe dans pour cet étudiant et cet employeur.");
+        }
+    }
+
+    private void validerAbsenceAutreStageActif(Candidature candidatureChoisie, int annee) throws Exception {
+        if (candidatureChoisie.getEtudiant() == null) {
+            return;
+        }
+        Etudiant etudiant = candidatureChoisie.getEtudiant();
+        List<Candidature> candidaturesEtudiant = candidatureRepository.findByEtudiant(etudiant);
+        boolean dejaEmbauchee = candidaturesEtudiant != null && candidaturesEtudiant.stream()
+                .anyMatch(autre -> !Objects.equals(autre.getId(), candidatureChoisie.getId())
+                        && (autre.getOffreStage() == null || autre.getOffreStage().getAnnee() == annee)
+                        && (autre.getStatut() == StatutCandidature.EMBAUCHEE
+                        || autre.getStatut() == StatutCandidature.EN_ATTENTE_SIGNATURE));
+        boolean dejaContratActif = etudiant.getEmail() != null && Optional.ofNullable(contratRepository.findByCandidatureEtudiantEmail(etudiant.getEmail()))
+                .orElse(List.of())
+                .stream()
+                .anyMatch(c -> c.getStatut() != StatutContrat.REFUSE
+                        && (c.getOffreStage() == null || c.getOffreStage().getAnnee() == annee)
+                        && (c.getCandidature() == null || !Objects.equals(c.getCandidature().getId(), candidatureChoisie.getId())));
+        if (dejaEmbauchee || dejaContratActif) {
+            throw new Exception("Vous avez déjà choisi et signé un stage pour cette session.");
+        }
+    }
+
+    private void refuserAutresCandidaturesEtContratsEtudiant(Candidature candidatureChoisie, Etudiant etudiant, int annee, Contrat contratSigne) {
+        if (etudiant == null) {
+            return;
+        }
+        if (etudiant.getEmail() != null) {
+            List<Contrat> contratsEtudiant = contratRepository.findByCandidatureEtudiantEmail(etudiant.getEmail());
+            if (contratsEtudiant != null) {
+                for (Contrat autreContrat : contratsEtudiant) {
+                    if (autreContrat == contratSigne
+                            || (contratSigne.getId() != null && Objects.equals(autreContrat.getId(), contratSigne.getId()))) {
+                        continue;
+                    }
+                    if (autreContrat.getOffreStage() != null && autreContrat.getOffreStage().getAnnee() != annee) {
+                        continue;
+                    }
+                    if (autreContrat.getStatut() != StatutContrat.REFUSE && autreContrat.getStatut() != StatutContrat.COMPLETE) {
+                        autreContrat.rejeter(etudiant);
+                        contratRepository.save(autreContrat);
+                    }
+                }
+            }
+        }
+        List<Candidature> candidaturesEtudiant = candidatureRepository.findByEtudiant(etudiant);
+        if (candidaturesEtudiant == null) {
+            return;
+        }
+        LocalDateTime maintenant = LocalDateTime.now();
+        for (Candidature autre : candidaturesEtudiant) {
+            if (Objects.equals(autre.getId(), candidatureChoisie.getId())) {
+                continue;
+            }
+            if (autre.getOffreStage() != null && autre.getOffreStage().getAnnee() != annee) {
+                continue;
+            }
+            if (autre.getConvocations() != null) {
+                for (Convocation convocation : autre.getConvocations()) {
+                    if (convocation.getStatut() == StatutConvocation.EN_ATTENTE) {
+                        convocation.annuler();
+                    }
+                }
+            }
+            if (autre.getStatut() != StatutCandidature.REFUSEE) {
+                autre.setStatut(StatutCandidature.REFUSEE);
+                autre.setMessageReponse("L'étudiant a choisi une autre offre de stage.");
+                autre.setDateDecision(maintenant);
+                candidatureRepository.save(autre);
+            }
+        }
     }
 
     private String getNomGestionnaire() {
@@ -280,6 +465,10 @@ public class ContratService {
     }
 
     private void validerSignatairePourContrat(Contrat contrat, UserApp utilisateur) throws Exception {
+        if (contrat.getOffreStage() != null
+                && contrat.getOffreStage().getAnnee() < AcademicSessionUtils.getAnneeActuelle()) {
+            throw new Exception("Impossible de signer un contrat d'une ancienne session.");
+        }
         if (contrat.getStatut() == StatutContrat.REFUSE) {
             throw new Exception("Le contrat a été refusé");
         }
@@ -313,6 +502,13 @@ public class ContratService {
     }
 
     private void validerSignatairePourRejet(Contrat contrat, UserApp utilisateur) throws Exception {
+        if (contrat.getOffreStage() != null
+                && contrat.getOffreStage().getAnnee() < AcademicSessionUtils.getAnneeActuelle()) {
+            throw new Exception("Impossible de refuser un contrat d'une ancienne session.");
+        }
+        if (contrat.getStatut() == StatutContrat.COMPLETE) {
+            throw new Exception("Impossible de refuser un contrat déjà complété.");
+        }
         if (contrat.getStatut() == StatutContrat.REFUSE) {
             throw new Exception("Le contrat a deja ete refuse");
         }        if (utilisateur instanceof Etudiant etudiant) {

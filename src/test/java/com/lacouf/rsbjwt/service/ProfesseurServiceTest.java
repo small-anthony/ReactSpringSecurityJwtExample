@@ -66,7 +66,7 @@ public class ProfesseurServiceTest {
         etudiant.setId(1L);
         etudiant.setProfesseur(prof);
 
-        OffreStage offre = new OffreStage("Dev Web", "Desc", "CGI", "info", "25$/h", "15 sem", "Java", 2026);
+        OffreStage offre = new OffreStage("Dev Web", "Desc", "CGI", "info", "25$/h", "Java", 2026);
         offre.setId(1L);
         Candidature cand = new Candidature(etudiant, offre);
         cand.setId(1L);
@@ -97,7 +97,7 @@ public class ProfesseurServiceTest {
         etudiant.setId(1L);
         etudiant.setProfesseur(prof);
 
-        OffreStage offre2026 = new OffreStage("Dev Web", "Desc", "CGI", "info", "25$/h", "15 sem", "Java", 2026);
+        OffreStage offre2026 = new OffreStage("Dev Web", "Desc", "CGI", "info", "25$/h", "Java", 2026);
         offre2026.setId(1L);
         Candidature cand = new Candidature(etudiant, offre2026);
         cand.setId(1L);
@@ -114,6 +114,45 @@ public class ProfesseurServiceTest {
         assertNotNull(resultat);
         assertEquals(1, resultat.size());
         assertEquals("EMBAUCHEE", resultat.getFirst().statutStage());
+    }
+
+    @Test
+    void getEtudiantsAssignes_filtreParAnneeExclutEtudiantsSansStageDansAnnee() throws Exception {
+        Professeur prof = new Professeur("Martin", "Tremblay", new Credentials("martin@test.com", "pass", Role.PROFESSEUR));
+        prof.setId(10L);
+
+        Etudiant hatim = new Etudiant("Hatim", "Fakhour", new Credentials("hatim@test.com", "pass", Role.ETUDIANT), 1234567, "info");
+        hatim.setId(1L);
+        hatim.setProfesseur(prof);
+        OffreStage offre2026 = new OffreStage("DevOps", "Desc", "CGI", "info", "25$/h", "Java", 2026);
+        OffreStage offreGoogle2027 = new OffreStage("Front", "Desc", "Google", "info", "25$/h", "React", 2027);
+        Candidature candHatim2026 = new Candidature(hatim, offre2026);
+        candHatim2026.setStatut(StatutCandidature.EMBAUCHEE);
+        Candidature candHatim2027 = new Candidature(hatim, offreGoogle2027);
+        candHatim2027.setStatut(StatutCandidature.EN_ATTENTE_SIGNATURE);
+        hatim.setCandidatures(List.of(candHatim2026, candHatim2027));
+
+        Etudiant claire = new Etudiant("Claire", "Lavoie", new Credentials("claire@test.com", "pass", Role.ETUDIANT), 8887776, "info");
+        claire.setId(2L);
+        claire.setProfesseur(prof);
+        OffreStage offreCgi2027 = new OffreStage("FullStack", "Desc", "CGI", "info", "24$/h", "Spring", 2027);
+        Candidature candClaire2027 = new Candidature(claire, offreCgi2027);
+        candClaire2027.setStatut(StatutCandidature.EMBAUCHEE);
+        claire.setCandidatures(List.of(candClaire2027));
+
+        when(professeurRepository.findByEmail("martin@test.com")).thenReturn(Optional.of(prof));
+        when(etudiantRepository.findByProfesseurId(10L)).thenReturn(List.of(hatim, claire));
+
+        List<EtudiantSuperviseDto> resultat2026 = professeurService.getEtudiantsAssignes("martin@test.com", 2026);
+        List<EtudiantSuperviseDto> resultat2027 = professeurService.getEtudiantsAssignes("martin@test.com", 2027);
+
+        assertEquals(1, resultat2026.size());
+        assertEquals("Hatim", resultat2026.getFirst().firstName());
+        assertEquals("EMBAUCHEE", resultat2026.getFirst().statutStage());
+
+        assertEquals(1, resultat2027.size());
+        assertEquals("Claire", resultat2027.getFirst().firstName());
+        assertEquals("EMBAUCHEE", resultat2027.getFirst().statutStage());
     }
 
     @Test
@@ -258,7 +297,7 @@ public class ProfesseurServiceTest {
         Employeur employeur = new Employeur("Valentin", "Dimitrov", new Credentials("emp@test.com", "pass", Role.EMPLOYEUR), "CGI Inc.", "514-555-1234");
         employeur.setId(5L);
 
-        OffreStage offre = new OffreStage("Dev Web", "Desc", employeur, "info", "24$/h", "15 sem", "Java");
+        OffreStage offre = new OffreStage("Dev Web", "Desc", employeur, "info", "24$/h", "Java");
         offre.setId(2L);
         offre.setNomEntreprise("CGI Inc.");
 
@@ -275,7 +314,7 @@ public class ProfesseurServiceTest {
         prof.setId(10L);
         Etudiant etudiant = creerEtudiantAvecStageComplet(prof);
         Candidature cand = etudiant.getCandidatures().getFirst();
-        Contrat contrat = new Contrat(cand, new byte[]{1}, LocalDate.of(2026, 5, 18), LocalDate.of(2026, 8, 21), "35h", "24.00$/h", "Taches", "Conditions");
+        Contrat contrat = new Contrat(cand, LocalDate.of(2026, 5, 18), LocalDate.of(2026, 8, 21), "35h", "24.00$/h", "Taches", "Conditions");
 
         when(professeurRepository.findByEmail("martin@test.com")).thenReturn(Optional.of(prof));
         when(etudiantRepository.findById(1L)).thenReturn(Optional.of(etudiant));
@@ -287,11 +326,37 @@ public class ProfesseurServiceTest {
         assertEquals("CGI Inc.", dto.nomEntreprise());
         assertEquals("Valentin Dimitrov", dto.personneContact());
         assertEquals("514-555-1234", dto.telephoneEntreprise());
+        assertEquals(null, dto.adresseEntreprise());
         assertEquals("Sophie Martin", dto.nomStagiaire());
         assertEquals("2026-05-18 → 2026-08-21", dto.dateStage());
         assertEquals("24.00$/h", dto.salaireHoraire());
         assertEquals("Martin Tremblay", dto.nomProfesseur());
         assertFalse(dto.milieuEvalue());
+    }
+
+    @Test
+    void getDossierStagePourProfesseur_succes_utiliseLieuEtTelephoneDeLOffre() throws Exception {
+        Professeur prof = new Professeur("Martin", "Tremblay", new Credentials("martin@test.com", "pass", Role.PROFESSEUR));
+        prof.setId(10L);
+        Etudiant etudiant = creerEtudiantAvecStageComplet(prof);
+        Candidature cand = etudiant.getCandidatures().getFirst();
+        cand.getOffreStage().setAdresse("1350 boulevard René-Lévesque Ouest");
+        cand.getOffreStage().setVille("Montréal");
+        cand.getOffreStage().setCodePostal("H3G 1T4");
+        cand.getOffreStage().setTelephone("438-555-0199");
+        Contrat contrat = new Contrat(cand, LocalDate.of(2026, 5, 18), LocalDate.of(2026, 8, 21), "35h", "24.00$/h", "Taches", "Conditions");
+
+        when(professeurRepository.findByEmail("martin@test.com")).thenReturn(Optional.of(prof));
+        when(etudiantRepository.findById(1L)).thenReturn(Optional.of(etudiant));
+        when(contratRepository.findByCandidatureId(3L)).thenReturn(Optional.of(contrat));
+        when(evaluationMilieuStageRepository.findByCandidatureId(3L)).thenReturn(Optional.empty());
+
+        DossierStageProfesseurDto dto = professeurService.getDossierStagePourProfesseur("martin@test.com", 1L);
+
+        assertEquals("1350 boulevard René-Lévesque Ouest", dto.adresseEntreprise());
+        assertEquals("Montréal", dto.villeEntreprise());
+        assertEquals("H3G 1T4", dto.codePostalEntreprise());
+        assertEquals("438-555-0199", dto.telephoneEntreprise());
     }
 
     @Test

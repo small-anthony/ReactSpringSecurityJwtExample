@@ -23,12 +23,14 @@ import com.lacouf.rsbjwt.service.dto.*;
 import com.lacouf.rsbjwt.util.AcademicSessionUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.util.*;
 import java.util.stream.Collectors;
 
 @Service
+@Transactional(rollbackFor = Exception.class)
 public class GestionnaireService {
     private final CvRepository cvRepository;
     private final OffreStageRepository offreStageRepository;
@@ -41,13 +43,13 @@ public class GestionnaireService {
 
     @Autowired
     public GestionnaireService(CvRepository cvRepository,
-                              OffreStageRepository offreStageRepository,
-                              EtudiantRepository etudiantRepository,
-                              CandidatureRepository candidatureRepository,
-                              ProfesseurRepository professeurRepository,
-                              NotificationService notificationService,
-                              EvaluationMilieuStageRepository evaluationMilieuStageRepository,
-                              ContratRepository contratRepository) {
+                               OffreStageRepository offreStageRepository,
+                               EtudiantRepository etudiantRepository,
+                               CandidatureRepository candidatureRepository,
+                               ProfesseurRepository professeurRepository,
+                               NotificationService notificationService,
+                               EvaluationMilieuStageRepository evaluationMilieuStageRepository,
+                               ContratRepository contratRepository) {
         this.cvRepository = cvRepository;
         this.offreStageRepository = offreStageRepository;
         this.etudiantRepository = etudiantRepository;
@@ -59,36 +61,36 @@ public class GestionnaireService {
     }
 
     public GestionnaireService(CvRepository cvRepository,
-                              OffreStageRepository offreStageRepository,
-                              EtudiantRepository etudiantRepository,
-                              CandidatureRepository candidatureRepository,
-                              ProfesseurRepository professeurRepository,
-                              NotificationService notificationService,
-                              EvaluationMilieuStageRepository evaluationMilieuStageRepository) {
+                               OffreStageRepository offreStageRepository,
+                               EtudiantRepository etudiantRepository,
+                               CandidatureRepository candidatureRepository,
+                               ProfesseurRepository professeurRepository,
+                               NotificationService notificationService,
+                               EvaluationMilieuStageRepository evaluationMilieuStageRepository) {
         this(cvRepository, offreStageRepository, etudiantRepository, candidatureRepository, professeurRepository, notificationService, evaluationMilieuStageRepository, null);
     }
 
     public GestionnaireService(CvRepository cvRepository,
-                              OffreStageRepository offreStageRepository,
-                              EtudiantRepository etudiantRepository,
-                              CandidatureRepository candidatureRepository,
-                              ProfesseurRepository professeurRepository,
-                              NotificationService notificationService) {
+                               OffreStageRepository offreStageRepository,
+                               EtudiantRepository etudiantRepository,
+                               CandidatureRepository candidatureRepository,
+                               ProfesseurRepository professeurRepository,
+                               NotificationService notificationService) {
         this(cvRepository, offreStageRepository, etudiantRepository, candidatureRepository, professeurRepository, notificationService, null, null);
     }
 
     public GestionnaireService(CvRepository cvRepository,
-                              OffreStageRepository offreStageRepository,
-                              EtudiantRepository etudiantRepository,
-                              CandidatureRepository candidatureRepository,
-                              ProfesseurRepository professeurRepository) {
+                               OffreStageRepository offreStageRepository,
+                               EtudiantRepository etudiantRepository,
+                               CandidatureRepository candidatureRepository,
+                               ProfesseurRepository professeurRepository) {
         this(cvRepository, offreStageRepository, etudiantRepository, candidatureRepository, professeurRepository, null, null, null);
     }
 
     public GestionnaireService(CvRepository cvRepository,
-                              OffreStageRepository offreStageRepository,
-                              EtudiantRepository etudiantRepository,
-                              CandidatureRepository candidatureRepository) {
+                               OffreStageRepository offreStageRepository,
+                               EtudiantRepository etudiantRepository,
+                               CandidatureRepository candidatureRepository) {
         this(cvRepository, offreStageRepository, etudiantRepository, candidatureRepository, null, null, null, null);
     }
 
@@ -96,6 +98,9 @@ public class GestionnaireService {
         Cv cv = cvRepository.findById(cvId)
                 .orElseThrow(() -> new Exception("CV non trouvé"));
 
+        if (cv.getAnnee() < AcademicSessionUtils.getAnneeActuelle()) {
+            throw new Exception("Impossible de traiter un CV d'une ancienne session.");
+        }
         if (cv.getStatusAcceptation() != StatusAcceptation.EN_ATTENTE) {
             throw new Exception("Ce CV a deja ete traite.");
         }
@@ -110,6 +115,9 @@ public class GestionnaireService {
         Cv cv = cvRepository.findById(cvId)
                 .orElseThrow(() -> new Exception("CV non trouvé"));
 
+        if (cv.getAnnee() < AcademicSessionUtils.getAnneeActuelle()) {
+            throw new Exception("Impossible de traiter un CV d'une ancienne session.");
+        }
         if (cv.getStatusAcceptation() != StatusAcceptation.EN_ATTENTE) {
             throw new Exception("Ce CV a deja ete traite.");
         }
@@ -121,8 +129,10 @@ public class GestionnaireService {
     }
 
     public List<CvDto> getCvEnAttente() {
+        int anneeActuelle = AcademicSessionUtils.getAnneeActuelle();
         return cvRepository.findByApprobationStatus(StatusAcceptation.EN_ATTENTE)
                 .stream()
+                .filter(cv -> cv.getAnnee() >= anneeActuelle)
                 .map(CvDto::create)
                 .toList();
     }
@@ -137,6 +147,9 @@ public class GestionnaireService {
         OffreStage offre = offreStageRepository.findById(offreStageId)
                 .orElseThrow(() -> new Exception("Offre de stage non trouvée"));
 
+        if (offre.getAnnee() < AcademicSessionUtils.getAnneeActuelle()) {
+            throw new Exception("Impossible de traiter une offre d'une ancienne session.");
+        }
         if (!offre.isEnAttente()) {
             throw new Exception("Cette offre a déjà été traitée.");
         }
@@ -155,6 +168,9 @@ public class GestionnaireService {
         OffreStage offre = offreStageRepository.findById(offreStageId)
                 .orElseThrow(() -> new Exception("Offre de stage non trouvée"));
 
+        if (offre.getAnnee() < AcademicSessionUtils.getAnneeActuelle()) {
+            throw new Exception("Impossible de traiter une offre d'une ancienne session.");
+        }
         if (!offre.isEnAttente()) {
             throw new Exception("Cette offre a deja ete traitee.");
         }
@@ -168,11 +184,13 @@ public class GestionnaireService {
     }
 
     public List<OffreStageDto> getOffresEnAttente(Integer annee) {
+        int anneeActuelle = AcademicSessionUtils.getAnneeActuelle();
         List<OffreStage> offres = (annee != null)
                 ? offreStageRepository.findByApprobationStatusAndAnnee(StatusAcceptation.EN_ATTENTE, annee)
                 : offreStageRepository.findByApprobationStatusAndDateSuppressionIsNull(StatusAcceptation.EN_ATTENTE);
         return offres.stream()
                 .filter(offre -> !offre.isSupprime())
+                .filter(offre -> annee != null || offre.getAnnee() >= anneeActuelle)
                 .map(OffreStageDto::create)
                 .collect(Collectors.toList());
     }
@@ -210,10 +228,6 @@ public class GestionnaireService {
                 .stream()
                 .map(e -> toRapportEtudiantDto(e, null))
                 .toList();
-    }
-
-    public List<RapportEtudiantDto> getEtudiantsSansConvocation() {
-        return getEtudiantsSansConvocation(AcademicSessionUtils.getAnneeActuelle());
     }
 
     public List<RapportEtudiantDto> getEtudiantsSansConvocation(Integer annee) {
@@ -324,7 +338,7 @@ public class GestionnaireService {
             return false;
         }
         return contratRepository.findByCandidatureId(candidature.getId())
-                .map(contrat -> contrat.isSigneParEtudiant() && contrat.getStatut() != StatutContrat.REFUSE)
+                .map(contrat -> contrat.getStatut() == StatutContrat.COMPLETE)
                 .orElse(false);
     }
 
@@ -372,10 +386,6 @@ public class GestionnaireService {
                 .toList();
     }
 
-    public List<ProfesseurPourAssignationDto> getProfesseursPourAssignation() {
-        return getProfesseursPourAssignation(null);
-    }
-
     public AssignationProfesseurResponseDto assignerProfesseur(Long etudiantId, Long professeurId, String professeurNom) throws Exception {
         if (etudiantId == null) {
             throw new Exception("L'identifiant de l'étudiant est obligatoire.");
@@ -397,7 +407,7 @@ public class GestionnaireService {
         if (professeurId != null) {
             professeur = (professeurRepository != null)
                     ? professeurRepository.findById(professeurId)
-                        .orElseThrow(() -> new Exception("Professeur non trouvé avec l'id : " + professeurId))
+                    .orElseThrow(() -> new Exception("Professeur non trouvé avec l'id : " + professeurId))
                     : null;
         } else {
             List<Professeur> professeurs = (professeurRepository != null)
@@ -426,6 +436,13 @@ public class GestionnaireService {
 
         etudiant.setProfesseur(professeur);
         Etudiant etudiantSauvegarde = etudiantRepository.save(etudiant);
+
+        if (!dejaAssigne && notificationService != null) {
+            notificationService.pushNotification(
+                    Notification.etudiantAssigne(etudiantSauvegarde),
+                    professeur.getId()
+            );
+        }
 
         String message = estModification
                 ? "L'assignation du professeur a été modifiée avec succès."

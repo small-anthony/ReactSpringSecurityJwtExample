@@ -3,6 +3,7 @@ package com.lacouf.rsbjwt.model;
 import com.lacouf.rsbjwt.model.ENUM.StatutCandidature;
 import jakarta.persistence.*;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -27,7 +28,7 @@ public class Candidature {
     private LocalDateTime dateCandidature = LocalDateTime.now();
 
     @Enumerated(EnumType.STRING)
-    private StatutCandidature statut = StatutCandidature.EN_ATTENTE;
+    private StatutCandidature statut = StatutCandidature.EN_ATTENTE_CONVOCATION;
 
     @Column(length = 1000)
     private String messageReponse;
@@ -37,6 +38,11 @@ public class Candidature {
     @OneToMany(mappedBy = "candidature", fetch = FetchType.LAZY, cascade = CascadeType.ALL, orphanRemoval = true)
     @OrderBy("id ASC")
     private List<Convocation> convocations = new ArrayList<>();
+
+    @OneToOne(fetch = FetchType.EAGER)
+    private EvaluationMilieuStage evaluation;
+
+    private Instant lastEvaluationNag = Instant.EPOCH;
 
     public Candidature() {}
 
@@ -48,6 +54,7 @@ public class Candidature {
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
     public Etudiant getEtudiant() { return etudiant; }
+    public Long getEtudiantId() { return etudiant != null ? etudiant.getId() : null; }
     public Employeur getEmployeur() { return offreStage.getEmployeur(); }
     public OffreStage getOffreStage() { return offreStage; }
     public LocalDateTime getDateCandidature() { return dateCandidature; }
@@ -85,6 +92,26 @@ public class Candidature {
         return offreStage != null ? offreStage.getSalaire() : null;
     }
 
+    public String getAdresseOffre() {
+        return offreStage != null ? offreStage.getAdresse() : null;
+    }
+
+    public String getVilleOffre() {
+        return offreStage != null ? offreStage.getVille() : null;
+    }
+
+    public String getCodePostalOffre() {
+        return offreStage != null ? offreStage.getCodePostal() : null;
+    }
+
+    public String telephoneLieuStage() {
+        String telephoneOffre = offreStage != null ? offreStage.getTelephone() : null;
+        if (telephoneOffre != null && !telephoneOffre.isBlank()) {
+            return telephoneOffre;
+        }
+        return telephoneEmployeur();
+    }
+
     public String nomContactEmployeur() {
         Employeur employeur = offreStage != null ? offreStage.getEmployeur() : null;
         return employeur != null ? employeur.nomComplet() : null;
@@ -117,5 +144,9 @@ public class Candidature {
 
     public String getDescriptionOffre() {
         return offreStage.getDescription();
+    }
+
+    public void setLastEvaluationNag(Instant lastEvaluationNag) {
+        this.lastEvaluationNag = lastEvaluationNag;
     }
 }

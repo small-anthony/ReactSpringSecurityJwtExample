@@ -19,9 +19,14 @@ const mockOffre = {
     nomEntreprise: "Google Montréal",
     discipline: "Techniques de l'informatique",
     salaire: "28.00 $/h",
-    duree: "12 semaines",
+    dateDebut: "2027-03-02",
+    dateFin: "2027-05-22",
     description: "Conception de microservices Spring Boot.",
     exigences: "Expérience avec Java et les bases de données SQL.",
+    adresse: "1253 avenue McGill College",
+    ville: "Montréal",
+    codePostal: "H3B 2Y5",
+    telephone: "514-555-0202",
     status: "ACCEPTEE"
 };
 
@@ -58,6 +63,10 @@ describe("ModalModifierOffre", () => {
         expect(screen.getByDisplayValue("28.00")).toBeInTheDocument();
         expect(screen.getByDisplayValue("Conception de microservices Spring Boot.")).toBeInTheDocument();
         expect(screen.getByDisplayValue("Expérience avec Java et les bases de données SQL.")).toBeInTheDocument();
+        expect(screen.getByDisplayValue("1253 avenue McGill College")).toBeInTheDocument();
+        expect(screen.getByDisplayValue("Montréal")).toBeInTheDocument();
+        expect(screen.getByDisplayValue("H3B 2Y5")).toBeInTheDocument();
+        expect(screen.getByDisplayValue("514-555-0202")).toBeInTheDocument();
     });
 
     it("devrait soumettre les modifications et formater le salaire en $/h", async () => {
@@ -131,5 +140,68 @@ describe("ModalModifierOffre", () => {
         expect(await screen.findByText("Le titre est trop court.")).toBeInTheDocument();
         expect(handleClose).not.toHaveBeenCalled();
         expect(handleOffreModifiee).not.toHaveBeenCalled();
+    });
+
+    it("devrait valider que la date de fin est postérieure à la date de début et envoyer les dates", async () => {
+        const user = userEvent.setup();
+        OffreStageService.updateOffreStage.mockResolvedValueOnce({
+            ...mockOffre,
+            dateDebut: "2027-03-02",
+            dateFin: "2027-05-22"
+        });
+
+        renderModal({
+            offre: {
+                ...mockOffre,
+                dateDebut: "2027-03-02",
+                dateFin: "2027-05-22"
+            }
+        });
+
+        const inputDebut = screen.getByDisplayValue("2027-03-02");
+        const inputFin = screen.getByDisplayValue("2027-05-22");
+
+        await user.clear(inputFin);
+        await user.type(inputFin, "2027-02-20");
+        await user.click(screen.getByRole("button", { name: /enregistrer/i }));
+
+        expect(await screen.findByText(/date de fin doit être postérieure/i)).toBeInTheDocument();
+        expect(OffreStageService.updateOffreStage).not.toHaveBeenCalled();
+
+        await user.clear(inputDebut);
+        await user.type(inputDebut, "2027-03-02");
+        await user.clear(inputFin);
+        await user.type(inputFin, "2027-05-22");
+        await user.click(screen.getByRole("button", { name: /enregistrer/i }));
+
+        const boutonConfirmer = await screen.findByRole("button", { name: /confirmer/i });
+        await user.click(boutonConfirmer);
+
+        await waitFor(() => {
+            expect(OffreStageService.updateOffreStage).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    dateDebut: "2027-03-02",
+                    dateFin: "2027-05-22"
+                }),
+                { Authorization: "Bearer token123" }
+            );
+        });
+    });
+
+    it("devrait exiger les dates de début et de fin lors de la soumission", async () => {
+        const user = userEvent.setup();
+        renderModal({
+            offre: {
+                ...mockOffre,
+                dateDebut: "",
+                dateFin: ""
+            }
+        });
+
+        await user.click(screen.getByRole("button", { name: /enregistrer/i }));
+
+        expect(await screen.findByText(/date de début est obligatoire/i)).toBeInTheDocument();
+        expect(screen.getByText(/date de fin est obligatoire/i)).toBeInTheDocument();
+        expect(OffreStageService.updateOffreStage).not.toHaveBeenCalled();
     });
 });

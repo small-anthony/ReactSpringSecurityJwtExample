@@ -3,11 +3,14 @@ import { Link, useNavigate } from "react-router-dom";
 import { AuthServiceContext } from "../../services/AuthService.tsx";
 import {deleteOffreStage, getOffresStages, getAnneesEmployeur} from "../../services/api/OffreStageService.js";
 import {useTranslation} from "react-i18next";
-import { DollarSign, Clock, GraduationCap, ClipboardList, AlignLeft, Briefcase, FileText,Users } from "lucide-react";
+import { DollarSign, GraduationCap, ClipboardList, AlignLeft, Briefcase, FileText, Users, MapPin, Phone, Calendar } from "lucide-react";
 import {useOffreFormater} from "../../hooks/useOffreFormater.js";
 import ModalModifierOffre from "../modal/ModalModiffierOffre.jsx";
 import ModalConfirmation from "../modal/ModalConfirmation.jsx";
 import SelecteurSession from "../widget/SelecteurSession.jsx";
+import Pagination from "../widget/Pagination.jsx";
+import { useSessionSelection } from "../../hooks/useSessionSelection.js";
+import { usePagination } from "../../hooks/usePagination.js";
 
 const STATUS_STYLES = {
     EN_ATTENTE: "bg-amber-50 text-amber-800 border-amber-200",
@@ -22,10 +25,12 @@ export default function ProfileEmployeur() {
     const { t } = useTranslation("main");
     const navigate = useNavigate();
     const authService = useContext(AuthServiceContext);
-    const { traduireDiscipline, traduireDuree, formaterSalaire } = useOffreFormater();
+    const { traduireDiscipline, formaterSalaire } = useOffreFormater();
     const [offres, setOffres] = useState([]);
-    const [annees, setAnnees] = useState([]);
-    const [anneeChoisie, setAnneeChoisie] = useState(null);
+    const { annees, anneeChoisie, setAnneeChoisie, anneesChargees, estAncienneSession } = useSessionSelection(
+        getAnneesEmployeur,
+        authService
+    );
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState("");
     const [offreAEditer, setOffreAEditer] = useState(null);
@@ -35,24 +40,13 @@ export default function ProfileEmployeur() {
     const [categorie, setCategorie] = useState("toutes");
 
     useEffect(() => {
-        getAnneesEmployeur?.(authService.buildAuthHeader())
-            ?.then((data) => {
-                setAnnees(data);
-
-                if (data && data.length > 0) {
-                    setAnneeChoisie(data[0]);
-                }
-            })
-            ?.catch(() => setAnnees([]));
-    }, [authService]);
-
-    useEffect(() => {
+        if (!anneesChargees) return;
         let offresChargees = true;
         setIsLoading(true);
 
         getOffresStages(authService.buildAuthHeader(), anneeChoisie)
             ?.then((data) => {
-                if (offresChargees) setOffres(data);
+                if (offresChargees) setOffres(data || []);
             })
             .catch((err) => {
                 if (offresChargees) setError(err.message);
@@ -64,7 +58,7 @@ export default function ProfileEmployeur() {
         return () => {
             offresChargees = false;
         };
-    }, [authService, anneeChoisie]);
+    }, [authService, anneesChargees, anneeChoisie]);
 
     const handleSupprimer = async (offreId) => {
         const idCible = typeof offreId === "number" ? offreId : offreASupprimer?.id;
@@ -92,14 +86,24 @@ export default function ProfileEmployeur() {
     if (categorie === "accepte") offresAffichees = offresAcceptees;
     if (categorie === "refuse") offresAffichees = offresRefusees;
 
+    const {
+        page,
+        setPage,
+        pageSize,
+        setPageSize,
+        totalItems,
+        totalPages,
+        paginatedItems: offresPaginees
+    } = usePagination(offresAffichees, 10, [categorie, anneeChoisie]);
+
     return (
         <main className="w-full max-w-5xl mx-auto my-10 px-4 sm:px-6 lg:px-8">
-            <div className="flex flex-wrap items-center justify-between gap-4 mb-8">
+            <div className="flex flex-col gap-4 mb-8">
                 <div>
                     <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">{t("employeur_home.title")}</h1>
                     <p className="text-slate-500 text-sm sm:text-base mt-1">{t("employeur_home.subtitle")}</p>
                 </div>
-                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                <div className="flex flex-wrap items-center gap-2.5">
                     <SelecteurSession
                         annees={annees}
                         anneeSelectionnee={anneeChoisie}
@@ -121,12 +125,14 @@ export default function ProfileEmployeur() {
                         <Users className="w-4 h-4 text-blue-600" />
                         {t("pagename.stagiaires", { defaultValue: "Mes stagiaires" })}
                     </Link>
-                    <Link
-                        to="/employeur/creer-offre"
-                        className="btn-primary shrink-0"
-                    >
-                        {t("employeur_home.create_offer")}
-                    </Link>
+                    {!estAncienneSession && (
+                        <Link
+                            to="/employeur/creer-offre"
+                            className="btn-primary shrink-0"
+                        >
+                            {t("employeur_home.create_offer")}
+                        </Link>
+                    )}
                 </div>
             </div>
 
@@ -193,7 +199,7 @@ export default function ProfileEmployeur() {
             )}
 
             <div className="grid gap-5">
-                {offresAffichees.map((offre) => (
+                {offresPaginees.map((offre) => (
                     <article key={offre.id} className="p-6 sm:p-7 ds-card hover:shadow-md transition-shadow">
                         <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-4">
                             <div className="min-w-0 flex-1">
@@ -227,12 +233,14 @@ export default function ProfileEmployeur() {
                                 </div>
                             </div>
                             <div className="flex items-start gap-3 min-w-0">
-                                <div className="bg-amber-50 p-2 rounded-lg border border-amber-100 shrink-0">
-                                    <Clock className="w-4 h-4 text-amber-600" />
+                                <div className="bg-blue-50 p-2 rounded-lg border border-blue-100 shrink-0">
+                                    <Calendar className="w-4 h-4 text-blue-600" />
                                 </div>
                                 <div className="min-w-0 flex-1">
-                                    <span className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-0.5">{t('approbation.offres.attributes.duree')}</span>
-                                    <span className="block text-slate-800 text-sm font-medium break-words">{traduireDuree(offre.duree)}</span>
+                                    <span className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-0.5">{t('approbation.offres.attributes.periode')}</span>
+                                    <span className="block text-slate-800 text-sm font-medium break-words">
+                                        {offre.dateDebut && offre.dateFin ? `${offre.dateDebut} → ${offre.dateFin}` : (offre.dateDebut || offre.dateFin || t("offres_etudiant.modal.not_specified"))}
+                                    </span>
                                 </div>
                             </div>
                         </div>
@@ -252,6 +260,20 @@ export default function ProfileEmployeur() {
                                 </h4>
                                 <p className="text-slate-600 text-sm leading-relaxed pl-0 sm:pl-6 break-words">{offre.exigences}</p>
                             </div>
+                            <div className="pt-2 border-t border-slate-200/60">
+                                <h4 className="flex items-center gap-2 text-sm font-bold text-slate-700 mb-1.5">
+                                    <MapPin className="w-4 h-4 text-red-600 shrink-0" />
+                                    {t('approbation.offres.attributes.adresse')}
+                                </h4>
+                                <p className="text-slate-600 text-sm leading-relaxed pl-0 sm:pl-6 break-words">{[offre.adresse, offre.ville, offre.codePostal].filter(Boolean).join(", ")}</p>
+                            </div>
+                            <div className="pt-2 border-t border-slate-200/60">
+                                <h4 className="flex items-center gap-2 text-sm font-bold text-slate-700 mb-1.5">
+                                    <Phone className="w-4 h-4 text-emerald-600 shrink-0" />
+                                    {t('approbation.offres.attributes.telephone')}
+                                </h4>
+                                <p className="text-slate-600 text-sm leading-relaxed pl-0 sm:pl-6 break-words">{offre.telephone}</p>
+                            </div>
                         </div>
                         {offre.status === "REFUSE" && offre.messageReponse && (
                             <div className="mt-5 ds-alert-error">
@@ -262,31 +284,46 @@ export default function ProfileEmployeur() {
                         <div className="flex flex-wrap items-center justify-between gap-3 mt-5 pt-4 border-t border-slate-100">
                             <button
                                 type="button"
-                                onClick={() => navigate(`/employeur/offres/${offre.id}/candidatures`)}
+                                onClick={() =>
+                                    navigate(`/employeur/offres/${offre.id}/candidatures`, {
+                                        state: { estAncienneSession }
+                                    })
+                                }
                                 className="btn-primary"
                             >
                                 {t("employeur_home.view_candidates")} ({compterCandidatures(offre)})
                             </button>
-                            <div className="flex items-center gap-2.5">
-                                <button
-                                    type="button"
-                                    onClick={() => setOffreAEditer(offre)}
-                                    className="btn-secondary"
-                                >
-                                    {t("employeur_home.edit_offer")}
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setOffreASupprimer(offre)}
-                                    className="btn-danger-soft"
-                                >
-                                    {t("employeur_home.delete_offer")}
-                                </button>
-                            </div>
+                            {!estAncienneSession && (
+                                <div className="flex items-center gap-2.5">
+                                    <button
+                                        type="button"
+                                        onClick={() => setOffreAEditer(offre)}
+                                        className="btn-secondary"
+                                    >
+                                        {t("employeur_home.edit_offer")}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setOffreASupprimer(offre)}
+                                        className="btn-danger-soft"
+                                    >
+                                        {t("employeur_home.delete_offer")}
+                                    </button>
+                                </div>
+                            )}
                         </div>
                     </article>
                 ))}
             </div>
+
+            <Pagination
+                page={page}
+                totalItems={totalItems}
+                totalPages={totalPages}
+                pageSize={pageSize}
+                onPageChange={setPage}
+                onPageSizeChange={setPageSize}
+            />
 
             <ModalConfirmation
                 isOpen={Boolean(offreASupprimer)}

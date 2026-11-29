@@ -12,11 +12,6 @@ public interface ProfesseurRepository extends JpaRepository<Professeur, Long> {
     @Query("SELECT p FROM Professeur p WHERE LOWER(p.credentials.email) = LOWER(:email)")
     Optional<Professeur> findByEmail(@Param("email") String email);
 
-    boolean existsByCredentialsEmail(String email);
-
-    @Query("SELECT DISTINCT p FROM Professeur p LEFT JOIN FETCH p.etudiants")
-    List<Professeur> findAllWithEtudiants();
-
     @Query("SELECT p FROM Professeur p WHERE " +
             "LOWER(p.firstName) LIKE LOWER(CONCAT('%', :nom, '%')) OR " +
             "LOWER(p.lastName) LIKE LOWER(CONCAT('%', :nom, '%')) OR " +

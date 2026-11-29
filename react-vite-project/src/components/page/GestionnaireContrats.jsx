@@ -1,36 +1,43 @@
-import React, { useState, useEffect, useContext } from "react";
-import { FileText, PlusCircle, X, XCircle } from "lucide-react";
+import React, { useState, useEffect, useContext, useMemo } from "react";
+import { FileText, X, XCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useSearchParams } from "react-router-dom";
 import { AuthServiceContext } from "../../services/AuthService.tsx";
 import SidePanelGestionnaire from "../widget/SidePanelGestionnaire.jsx";
-import FormulaireCreationContrat from "../widget/FormulaireCreationContrat.jsx";
 import ListeContratsGestionnaire from "../widget/ListeContratsGestionnaire.jsx";
 import ModalCvPdf from "../modal/ModalCvPdf.jsx";
 import ModalSignaturePad from "../modal/ModalSignaturePad.jsx";
 import {
-  getCandidaturesAccepteesPourContrat,
-  creerContrat,
   getTousLesContrats,
   getContratDocumentBlob,
   rejeterContrat
 } from "../../services/api/ContratAPI.js";
 import { getAnneesGestionnaire } from "../../services/api/OffreStageService.js";
 import { useSessionSelection } from "../../hooks/useSessionSelection.js";
+import { usePagination } from "../../hooks/usePagination.js";
 import SelecteurSession from "../widget/SelecteurSession.jsx";
+import Pagination from "../widget/Pagination.jsx";
+
+const ORDRE_STATUT_CONTRAT_GESTIONNAIRE = {
+  SIGNE_PAR_ETUDIANT_ET_EMPLOYEUR: 0,
+  SIGNE_PAR_ETUDIANT: 1,
+  SIGNE_PAR_EMPLOYEUR: 2,
+  EN_ATTENTE_SIGNATURE: 3,
+  COMPLETE: 4,
+  REFUSE: 5,
+};
 
 export default function GestionnaireContrats() {
   const { t } = useTranslation("main");
   const authService = useContext(AuthServiceContext);
-  const { annees, anneeChoisie, setAnneeChoisie, anneesChargees } = useSessionSelection(
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { annees, anneeChoisie, setAnneeChoisie, anneesChargees, estAncienneSession } = useSessionSelection(
     getAnneesGestionnaire,
     authService
   );
 
-  const [activeTab, setActiveTab] = useState("create");
-  const [candidatures, setCandidatures] = useState([]);
   const [contrats, setContrats] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
   const [erreur, setErreur] = useState(null);
   const [succes, setSucces] = useState(null);
   const [messageRefus, setMessageRefus] = useState(null);
@@ -38,6 +45,25 @@ export default function GestionnaireContrats() {
   const [signingContrat, setSigningContrat] = useState(null);
   const [contratARefuser, setContratARefuser] = useState(null);
   const [refusSubmitting, setRefusSubmitting] = useState(false);
+
+  const contratsTries = useMemo(() => {
+    return [...contrats].sort((a, b) => {
+      const prioriteA = ORDRE_STATUT_CONTRAT_GESTIONNAIRE[a.statut] ?? 99;
+      const prioriteB = ORDRE_STATUT_CONTRAT_GESTIONNAIRE[b.statut] ?? 99;
+      if (prioriteA !== prioriteB) return prioriteA - prioriteB;
+      return Number(b.id || 0) - Number(a.id || 0);
+    });
+  }, [contrats]);
+
+  const {
+    page,
+    setPage,
+    pageSize,
+    setPageSize,
+    totalItems,
+    totalPages,
+    paginatedItems: contratsPagines
+  } = usePagination(contratsTries, 10, [anneeChoisie]);
 
   const authHeader = authService.buildAuthHeader();
 
@@ -92,13 +118,9 @@ export default function GestionnaireContrats() {
       setLoading(true);
       setErreur(null);
       const aAnnee = annee !== null && annee !== undefined;
-      const [candsData, contratsData] = await Promise.all([
-        aAnnee
-          ? getCandidaturesAccepteesPourContrat(authHeader, annee)
-          : getCandidaturesAccepteesPourContrat(authHeader),
-        aAnnee ? getTousLesContrats(authHeader, annee) : getTousLesContrats(authHeader)
-      ]);
-      setCandidatures(candsData || []);
+      const contratsData = aAnnee
+        ? await getTousLesContrats(authHeader, annee)
+        : await getTousLesContrats(authHeader);
       setContrats(contratsData || []);
     } catch (e) {
       setErreur(e.message || t("contrats.alerts.error_load"));
@@ -112,24 +134,23 @@ export default function GestionnaireContrats() {
     chargerDonnees(anneeChoisie);
   }, [anneesChargees, anneeChoisie]);
 
-  const handleCreerContrat = async (payload) => {
-    setErreur(null);
-    setSucces(null);
-    try {
-      setSubmitting(true);
-      await creerContrat(payload, authHeader);
-      setSucces(t("contrats.alerts.success_created"));
-      await chargerDonnees();
-      setActiveTab("list");
-      return true;
-    } catch (err) {
-      setErreur(err.message || t("contrats.alerts.error_missing_fields"));
-      return false;
-    } finally {
-      setSubmitting(false);
-    }
-  };
+  useEffect(() => {
+    const rawContratId = searchParams.get("contratId");
+    if (!rawContratId || loading) return;
 
+    const contratId = Number(rawContratId);
+    const action = searchParams.get("action");
+    const cible = contrats.find((c) => c.id === contratId);
+
+    if (cible && action === "signer" && cible.statut === "SIGNE_PAR_ETUDIANT_ET_EMPLOYEUR") {
+      setSigningContrat(cible);
+    }
+
+    const next = new URLSearchParams(searchParams);
+    next.delete("contratId");
+    next.delete("action");
+    setSearchParams(next, { replace: true });
+  }, [searchParams, loading, contrats, setSearchParams]);
   const handleTelechargerDoc = async (contratId) => {
     try {
       const blob = await getContratDocumentBlob(contratId, authHeader);
@@ -225,9 +246,15 @@ export default function GestionnaireContrats() {
 
       <div className="flex-1 p-6 sm:p-8 md:p-10">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
-          <h2 className="text-2xl font-bold text-slate-900 tracking-tight">
-            {t("contrats.title")}
-          </h2>
+          <div className="flex items-center gap-3">
+            <h2 className="text-2xl font-bold text-slate-900 tracking-tight flex items-center gap-2.5">
+              <FileText className="w-6 h-6 text-blue-600 shrink-0" />
+              {t("contrats.title")}
+            </h2>
+            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-100 text-slate-700">
+              {contrats.length}
+            </span>
+          </div>
           <SelecteurSession
             annees={annees}
             anneeSelectionnee={anneeChoisie}
@@ -235,48 +262,18 @@ export default function GestionnaireContrats() {
           />
         </div>
 
-        <div className="flex border-b border-slate-200 mb-8 gap-6">
-          <button
-            id="tab-create-contrat"
-            type="button"
-            onClick={() => setActiveTab("create")}
-            className={`pb-3 px-1 font-semibold text-sm transition-all border-b-2 flex items-center gap-2 cursor-pointer ${
-              activeTab === "create"
-                ? "border-blue-600 text-blue-600"
-                : "border-transparent text-slate-500 hover:text-slate-800"
-            }`}
-          >
-            <PlusCircle className="w-4 h-4" />
-            {t("contrats.tabs.create")}
-          </button>
-          <button
-            id="tab-list-contrats"
-            type="button"
-            onClick={() => setActiveTab("list")}
-            className={`pb-3 px-1 font-semibold text-sm transition-all border-b-2 flex items-center gap-2 cursor-pointer ${
-              activeTab === "list"
-                ? "border-blue-600 text-blue-600"
-                : "border-transparent text-slate-500 hover:text-slate-800"
-            }`}
-          >
-            <FileText className="w-4 h-4" />
-            {t("contrats.tabs.list")}{" "}
-            <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-slate-100 text-slate-700">
-              {contrats.length}
-            </span>
-          </button>
-        </div>
-
         {erreur && (
           <div
             id="contrat-error-alert"
-            className="mb-6 ds-alert-error flex items-center justify-between"
+            className="mb-6 ds-alert-error flex items-center justify-between gap-2.5"
             role="alert"
           >
             <span>{traduireErreurContrat(erreur)}</span>
             <button
+              type="button"
               onClick={() => setErreur(null)}
-              className="text-red-500 hover:text-red-700 p-1 cursor-pointer"
+              className="text-red-500 hover:text-red-700 p-1 rounded-lg cursor-pointer"
+              aria-label={t("common.close")}
             >
               <X className="w-4 h-4" />
             </button>
@@ -286,13 +283,15 @@ export default function GestionnaireContrats() {
         {succes && (
           <div
             id="contrat-success-alert"
-            className="mb-6 ds-alert-success flex items-center justify-between"
+            className="mb-6 ds-alert-success flex items-center justify-between gap-2.5"
             role="status"
           >
             <span>{succes}</span>
             <button
+              type="button"
               onClick={() => setSucces(null)}
-              className="text-emerald-600 hover:text-emerald-800 p-1 cursor-pointer"
+              className="text-emerald-600 hover:text-emerald-800 p-1 rounded-lg cursor-pointer"
+              aria-label={t("common.close")}
             >
               <X className="w-4 h-4" />
             </button>
@@ -302,41 +301,39 @@ export default function GestionnaireContrats() {
         {messageRefus && (
           <div
             id="contrat-refus-alert"
-            className="mb-6 ds-alert-error flex items-center justify-between"
+            className="mb-6 ds-alert-error flex items-center justify-between gap-2.5"
             role="status"
           >
             <span>{messageRefus}</span>
             <button
+              type="button"
               onClick={() => setMessageRefus(null)}
-              className="text-red-500 hover:text-red-700 p-1 cursor-pointer"
+              className="text-red-500 hover:text-red-700 p-1 rounded-lg cursor-pointer"
+              aria-label={t("common.close")}
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         )}
 
-        {activeTab === "create" && (
-          <FormulaireCreationContrat
-            candidatures={candidatures}
-            submitting={submitting}
-            onCreerContrat={handleCreerContrat}
-            onErreur={(msg) => {
-              setSucces(null);
-              setErreur(msg);
-            }}
-          />
-        )}
+        <ListeContratsGestionnaire
+          contrats={contratsPagines}
+          lectureSeule={estAncienneSession}
+          onVoirDocument={handleVoirDocument}
+          onTelechargerDocument={handleTelechargerDoc}
+          onImprimerDocument={handleImprimerDoc}
+          onSignerContrat={setSigningContrat}
+          onRefuserContrat={setContratARefuser}
+        />
 
-        {activeTab === "list" && (
-          <ListeContratsGestionnaire
-            contrats={contrats}
-            onVoirDocument={handleVoirDocument}
-            onTelechargerDocument={handleTelechargerDoc}
-            onImprimerDocument={handleImprimerDoc}
-            onSignerContrat={setSigningContrat}
-            onRefuserContrat={setContratARefuser}
-          />
-        )}
+        <Pagination
+          page={page}
+          totalItems={totalItems}
+          totalPages={totalPages}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+        />
 
         {signingContrat && (
           <ModalSignaturePad

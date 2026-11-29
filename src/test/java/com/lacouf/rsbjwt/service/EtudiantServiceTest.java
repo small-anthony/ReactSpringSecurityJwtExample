@@ -216,6 +216,34 @@ public class EtudiantServiceTest {
         }
 
         @Test
+        void postuler_shouldRejectIfStudentAlreadyChoseStageInCurrentSession() throws Exception {
+                Credentials credentials = new Credentials("test@gmail.com", "password", Role.ETUDIANT);
+                Etudiant etudiant = new Etudiant("Peter", "Parker", credentials, 12345, "Informatique");
+                etudiant.setId(1L);
+
+                OffreStage offreExistante = new OffreStage("Stage déjà choisi", "Desc", "CGI");
+                offreExistante.setId(9L);
+                Candidature candExistante = new Candidature(etudiant, offreExistante);
+                candExistante.setStatut(com.lacouf.rsbjwt.model.ENUM.StatutCandidature.EN_ATTENTE_SIGNATURE);
+
+                OffreStage nouvelleOffre = new OffreStage("Nouvelle offre", "Stage de quatre mois.", "TechCorp");
+                nouvelleOffre.setId(10L);
+                nouvelleOffre.accepter();
+
+                when(userAppRepository.findUserAppByEmail("test@gmail.com")).thenReturn(Optional.of(etudiant));
+                when(etudiantRepository.findById(1L)).thenReturn(Optional.of(etudiant));
+                when(offreStageRepository.findById(10L)).thenReturn(Optional.of(nouvelleOffre));
+                when(candidatureRepository.existsByEtudiantAndOffreStage(etudiant, nouvelleOffre)).thenReturn(false);
+                when(candidatureRepository.findByEtudiant(etudiant)).thenReturn(List.of(candExistante));
+
+                Exception exception = assertThrows(Exception.class,
+                        () -> etudiantService.postuler(10L, "test@gmail.com"));
+
+                assertEquals("Vous avez déjà choisi un stage pour cette session.", exception.getMessage());
+                verify(offreStageRepository, never()).save(any());
+        }
+
+        @Test
         void postuler_shouldRejectIfOffreNotAccepted() throws Exception {
                 // ARRANGE
                 Credentials credentials = new Credentials("test@gmail.com", "password", Role.ETUDIANT);
@@ -323,7 +351,7 @@ public class EtudiantServiceTest {
                 Etudiant etudiant = new Etudiant("Peter", "Parker", credentials, 12345, "Informatique");
                 etudiant.setId(1L);
 
-                OffreStage offreAncienne = new OffreStage("Stage 2025", "Desc", "CGI", "Informatique", "25$/h", "15 semaines", "Java", 2025);
+                OffreStage offreAncienne = new OffreStage("Stage 2025", "Desc", "CGI", "Informatique", "25$/h", "Java", 2025);
                 offreAncienne.setId(10L);
                 offreAncienne.accepter();
 
@@ -431,7 +459,7 @@ public class EtudiantServiceTest {
 
                 assertEquals(1, offreResultat.candidatures().size());
                 CandidatureDto candidatureResultat = offreResultat.candidatures().getFirst();
-                assertEquals(StatutCandidature.EN_ATTENTE, candidatureResultat.statut());
+                assertEquals(StatutCandidature.EN_ATTENTE_CONVOCATION, candidatureResultat.statut());
                 assertEquals(100, candidatureResultat.id());
 
                 EtudiantDto etudiantResultat = candidatureResultat.etudiant();
@@ -480,6 +508,45 @@ public class EtudiantServiceTest {
         }
 
         @Test
+        void getStatutCv_avecCvAncienneSession_retourneHasCvFalse() {
+                // ARRANGE
+                Credentials credentials = new Credentials("etudiant@gmail.com", "password", Role.ETUDIANT);
+                Etudiant etudiant = new Etudiant("Peter", "Parker", credentials, 12345, "Informatique");
+                etudiant.setId(1L);
+                etudiant.setCv(new byte[] { 1, 2, 3 });
+                etudiant.getCv().accepterApprobation();
+                etudiant.getCv().setAnnee(AcademicSessionUtils.getAnneeActuelle() - 1);
+
+                when(userAppRepository.findUserAppByEmail("etudiant@gmail.com")).thenReturn(Optional.of(etudiant));
+                when(etudiantRepository.findById(1L)).thenReturn(Optional.of(etudiant));
+
+                // ACT
+                StatutCvDto resultat = etudiantService.getStatutCv("etudiant@gmail.com");
+
+                // ASSERT
+                assertNotNull(resultat);
+                assertFalse(resultat.hasCv());
+                assertNull(resultat.status());
+        }
+
+        @Test
+        void getCv_avecCvAncienneSession_lanceExceptionNotFound() {
+                // ARRANGE
+                Credentials credentials = new Credentials("etudiant@gmail.com", "password", Role.ETUDIANT);
+                Etudiant etudiant = new Etudiant("Peter", "Parker", credentials, 12345, "Informatique");
+                etudiant.setId(1L);
+                etudiant.setCv(new byte[] { 1, 2, 3 });
+                etudiant.getCv().setAnnee(AcademicSessionUtils.getAnneeActuelle() - 1);
+
+                when(userAppRepository.findUserAppByEmail("etudiant@gmail.com")).thenReturn(Optional.of(etudiant));
+
+                // ACT & ASSERT
+                ResponseStatusException exception = assertThrows(ResponseStatusException.class,
+                                () -> etudiantService.getCv("etudiant@gmail.com"));
+                assertEquals(HttpStatus.NOT_FOUND, exception.getStatusCode());
+        }
+
+        @Test
         void getOffresDisponibles_sansCv_retourneOffresFiltrees() {
                 // ARRANGE
                 Credentials credentials = new Credentials("etudiant@gmail.com", "password", Role.ETUDIANT);
@@ -490,7 +557,7 @@ public class EtudiantServiceTest {
                 when(etudiantRepository.findById(1L)).thenReturn(Optional.of(etudiant));
 
                 OffreStage offrePublique = new OffreStage("Stage Dev", "Desc", "CGI", "Informatique", "25$/h",
-                                "15 semaines", "Java");
+                                "Java");
                 offrePublique.setId(10L);
                 offrePublique.getEtudiantsAutorises().clear();
 
@@ -519,7 +586,7 @@ public class EtudiantServiceTest {
                 when(etudiantRepository.findById(1L)).thenReturn(Optional.of(etudiant));
 
                 OffreStage offrePublique = new OffreStage("Stage Dev", "Desc", "CGI", "Informatique", "25$/h",
-                                "15 semaines", "Java");
+                                "Java");
                 offrePublique.setId(10L);
                 offrePublique.getEtudiantsAutorises().clear();
 
@@ -546,7 +613,7 @@ public class EtudiantServiceTest {
 
                 when(userAppRepository.findUserAppByEmail("etudiant@gmail.com")).thenReturn(Optional.of(etudiant));
 
-                OffreStage offre = new OffreStage("Stage Dev", "Desc", "CGI", "Informatique", "25$/h", "15 semaines",
+                OffreStage offre = new OffreStage("Stage Dev", "Desc", "CGI", "Informatique", "25$/h",
                                 "Java");
                 offre.setId(10L);
                 offre.accepter();
@@ -605,6 +672,28 @@ public class EtudiantServiceTest {
 
                 // ASSERT
                 assertEquals("Cette offre n'est plus disponible", exception.getMessage());
+        }
+
+        @Test
+        void getOffreDetail_offreAncienneSession_lanceForbidden() {
+                // ARRANGE
+                String email = "etudiant@gmail.com";
+                Credentials credentials = new Credentials(email, "password", Role.ETUDIANT);
+                Etudiant etudiant = new Etudiant("Peter", "Parker", credentials, 12345, "Informatique");
+                etudiant.setId(1L);
+
+                OffreStage offre = new OffreStage("Stage Dev", "Desc", "CGI");
+                offre.setId(10L);
+                offre.accepter();
+                offre.setAnnee(AcademicSessionUtils.getAnneeActuelle() - 1);
+
+                when(userAppRepository.findUserAppByEmail(email)).thenReturn(Optional.of(etudiant));
+                when(offreStageRepository.findById(10L)).thenReturn(Optional.of(offre));
+
+                // ACT & ASSERT
+                ResponseStatusException exception = assertThrows(ResponseStatusException.class,
+                                () -> etudiantService.getOffreDetail(10L, email));
+                assertEquals(HttpStatus.FORBIDDEN, exception.getStatusCode());
         }
 
         @Test

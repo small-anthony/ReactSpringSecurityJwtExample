@@ -262,9 +262,45 @@ public class GestionnaireServiceTest {
     }
 
     @Test
+    void getOffresEnAttente_exclutOffresAncienneSession() {
+        int anneeActuelle = AcademicSessionUtils.getAnneeActuelle();
+        OffreStage offreAncienne = new OffreStage("Ancienne", "Desc", "CGI", "info", "25$/h", "Java", anneeActuelle - 1);
+        offreAncienne.setId(1L);
+        OffreStage offreCourante = new OffreStage("Courante", "Desc", "CGI", "info", "25$/h", "Java", anneeActuelle);
+        offreCourante.setId(2L);
+
+        when(offreStageRepository.findByApprobationStatusAndDateSuppressionIsNull(StatusAcceptation.EN_ATTENTE))
+                .thenReturn(List.of(offreAncienne, offreCourante));
+
+        List<OffreStageDto> resultat = gestionnaireService.getOffresEnAttente();
+
+        assertEquals(1, resultat.size());
+        assertEquals(2L, resultat.getFirst().id());
+    }
+
+    @Test
+    void getCvEnAttente_exclutCvsAncienneSession() {
+        int anneeActuelle = AcademicSessionUtils.getAnneeActuelle();
+        Cv cvAncien = new Cv();
+        cvAncien.setId(1L);
+        cvAncien.setAnnee(anneeActuelle - 1);
+        Cv cvCourant = new Cv();
+        cvCourant.setId(2L);
+        cvCourant.setAnnee(anneeActuelle);
+
+        when(cvRepository.findByApprobationStatus(StatusAcceptation.EN_ATTENTE))
+                .thenReturn(List.of(cvAncien, cvCourant));
+
+        List<CvDto> resultat = gestionnaireService.getCvEnAttente();
+
+        assertEquals(1, resultat.size());
+        assertEquals(2L, resultat.getFirst().id());
+    }
+
+    @Test
     void getOffresEnAttente_avecAnnee_retourneOffresEnAttenteAnnee() {
 //        ARRANGE
-        OffreStage offre = new OffreStage("Stage 2025", "Description", "CGI", "info", "25$/h", "15 semaines", "Java", 2025);
+        OffreStage offre = new OffreStage("Stage 2025", "Description", "CGI", "info", "25$/h", "Java", 2025);
         offre.setId(1L);
 
         when(offreStageRepository.findByApprobationStatusAndAnnee(StatusAcceptation.EN_ATTENTE, 2025))
@@ -281,7 +317,7 @@ public class GestionnaireServiceTest {
     @Test
     void getToutesOffres_avecAnnee_retourneToutesLesOffresAnnee() {
 //        ARRANGE
-        OffreStage offre = new OffreStage("Stage 2025", "Description", "CGI", "info", "25$/h", "15 semaines", "Java", 2025);
+        OffreStage offre = new OffreStage("Stage 2025", "Description", "CGI", "info", "25$/h", "Java", 2025);
         offre.setId(1L);
 
         when(offreStageRepository.findAllByAnnee(2025)).thenReturn(List.of(offre));
@@ -332,7 +368,7 @@ public class GestionnaireServiceTest {
         Etudiant etudiant = new Etudiant("Jean", "Dupont", cred, 1234567, "Informatique");
         etudiant.setId(1L);
 
-        OffreStage offre2025 = new OffreStage("Stage 2025", "Description", "CGI", "Informatique", "25$/h", "15 semaines", "Java", 2025);
+        OffreStage offre2025 = new OffreStage("Stage 2025", "Description", "CGI", "Informatique", "25$/h", "Java", 2025);
         Candidature candidature = new Candidature(etudiant, offre2025);
         candidature.setId(10L);
         candidature.setStatut(StatutCandidature.EMBAUCHEE);
@@ -354,19 +390,19 @@ public class GestionnaireServiceTest {
     }
 
     @Test
-    void getRapportEtudiants_candidatureEmbaucheeSansContratSigne_nestPasStageTrouve() {
+    void getRapportEtudiants_candidatureEnAttenteSignatureSansContratSigne_nestPasStageTrouve() {
         // ARRANGE
         Credentials cred = new Credentials("jean@test.com", "pass", Role.ETUDIANT);
         Etudiant etudiant = new Etudiant("Jean", "Dupont", cred, 1234567, "Informatique");
         etudiant.setId(1L);
 
-        OffreStage offre2026 = new OffreStage("Stage 2026", "Description", "CGI", "Informatique", "25$/h", "15 semaines", "Java", 2026);
+        OffreStage offre2026 = new OffreStage("Stage 2026", "Description", "CGI", "Informatique", "25$/h", "Java", 2026);
         Candidature candidature = new Candidature(etudiant, offre2026);
         candidature.setId(15L);
-        candidature.setStatut(StatutCandidature.EMBAUCHEE);
+        candidature.setStatut(StatutCandidature.EN_ATTENTE_SIGNATURE);
         etudiant.setCandidatures(List.of(candidature));
 
-        Contrat contratNonSigne = new Contrat(candidature, "doc".getBytes(), LocalDate.now(), LocalDate.now().plusMonths(3), "35h", "25$/h", "desc", "cond");
+        Contrat contratNonSigne = new Contrat(candidature, LocalDate.now(), LocalDate.now().plusMonths(3), "35h", "25$/h", "desc", "cond");
 
         when(etudiantRepository.findAll()).thenReturn(List.of(etudiant));
         when(contratRepository.findByCandidatureId(15L)).thenReturn(Optional.of(contratNonSigne));
@@ -376,7 +412,31 @@ public class GestionnaireServiceTest {
 
         // ASSERT
         assertEquals(1, resultat.size());
-        assertEquals("EN_ATTENTE_REPONSE", resultat.getFirst().statutStage());
+        assertEquals("EN_ATTENTE_SIGNATURE", resultat.getFirst().statutStage());
+    }
+
+    @Test
+    void getRapportEtudiants_candidatureEnAttenteSignatureSigneeParEtudiantSeulement_estEnAttenteReponse() {
+        Credentials cred = new Credentials("jean@test.com", "pass", Role.ETUDIANT);
+        Etudiant etudiant = new Etudiant("Jean", "Dupont", cred, 1234567, "Informatique");
+        etudiant.setId(1L);
+
+        OffreStage offre2026 = new OffreStage("Stage 2026", "Description", "CGI", "Informatique", "25$/h", "Java", 2026);
+        Candidature candidature = new Candidature(etudiant, offre2026);
+        candidature.setId(16L);
+        candidature.setStatut(StatutCandidature.EN_ATTENTE_SIGNATURE);
+        etudiant.setCandidatures(List.of(candidature));
+
+        Contrat contratPartiel = new Contrat(candidature, LocalDate.now(), LocalDate.now().plusMonths(3), "35h", "25$/h", "desc", "cond");
+        contratPartiel.signer(new Signature<>(etudiant, "sig".getBytes()));
+
+        when(etudiantRepository.findAll()).thenReturn(List.of(etudiant));
+        when(contratRepository.findByCandidatureId(16L)).thenReturn(Optional.of(contratPartiel));
+
+        List<RapportEtudiantDto> resultat = gestionnaireService.getRapportEtudiants(2026);
+
+        assertEquals(1, resultat.size());
+        assertEquals("EN_ATTENTE_SIGNATURE", resultat.getFirst().statutStage());
     }
 
     @Test
@@ -386,7 +446,7 @@ public class GestionnaireServiceTest {
         Etudiant etudiant = new Etudiant("Jean", "Dupont", cred, 1234567, "Informatique");
         etudiant.setId(1L);
 
-        OffreStage offre2024 = new OffreStage("Stage 2024", "Description", "CGI", "Informatique", "25$/h", "15 semaines", "Java", 2024);
+        OffreStage offre2024 = new OffreStage("Stage 2024", "Description", "CGI", "Informatique", "25$/h", "Java", 2024);
         Candidature candidature = new Candidature(etudiant, offre2024);
         candidature.setId(10L);
         candidature.setStatut(StatutCandidature.EMBAUCHEE);
@@ -569,15 +629,19 @@ public class GestionnaireServiceTest {
     }
 
     private Contrat creerContratSigneParEtudiant(Etudiant etudiant, Candidature candidature) {
-        Contrat contrat = new Contrat(candidature, "doc".getBytes(), LocalDate.now(), LocalDate.now().plusMonths(3), "35h", "25$/h", "desc", "cond");
+        Contrat contrat = new Contrat(candidature, LocalDate.now(), LocalDate.now().plusMonths(3), "35h", "25$/h", "desc", "cond");
+        com.lacouf.rsbjwt.model.Employeur employeur = new com.lacouf.rsbjwt.model.Employeur("Bob", "Employeur", new Credentials("bob@cgi.com", "pass", Role.EMPLOYEUR), "CGI", "Informatique");
+        com.lacouf.rsbjwt.model.Gestionnaire gestionnaire = new com.lacouf.rsbjwt.model.Gestionnaire("John", "Gestion", new Credentials("gest@test.com", "pass", Role.GESTIONNAIRE));
         contrat.signer(new Signature<>(etudiant, "sig".getBytes()));
+        contrat.signer(new Signature<>(employeur, "sig_emp".getBytes()));
+        contrat.signer(new Signature<>(gestionnaire, "sig_gest".getBytes()));
         return contrat;
     }
 
     private Etudiant createEtudiantAvecStage(Long id, String prenom, String nom, String email, int matricule) {
         Etudiant etudiant = new Etudiant(prenom, nom, new Credentials(email, "pass", Role.ETUDIANT), matricule, "info");
         etudiant.setId(id);
-        OffreStage offre = new OffreStage("Dev Web", "Desc", "CGI", "info", "25$/h", "15 sem", "Java", 2026);
+        OffreStage offre = new OffreStage("Dev Web", "Desc", "CGI", "info", "25$/h", "Java", 2026);
         offre.setId(1L);
         Candidature cand = new Candidature(etudiant, offre);
         cand.setId(1L);
@@ -609,6 +673,7 @@ public class GestionnaireServiceTest {
         assertEquals("Sophie", reponse.etudiant().firstName());
         assertEquals("Martin", reponse.professeur().firstName());
         assertNull(reponse.avertissement());
+        verify(notificationService).pushNotification(any(com.lacouf.rsbjwt.model.Notification.class), org.mockito.ArgumentMatchers.eq(10L));
     }
 
     @Test

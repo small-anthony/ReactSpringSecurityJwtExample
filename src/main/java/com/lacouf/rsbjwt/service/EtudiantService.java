@@ -102,8 +102,21 @@ public class EtudiantService {
             throw new Exception("Cette offre n'est plus disponible pour l'année en cours");
         }
 
+        List<Candidature> candidaturesEtudiant = candidatureRepository.findByEtudiant(etudiant);
+        boolean dejaStageChoisi = candidaturesEtudiant != null && candidaturesEtudiant.stream()
+                .anyMatch(c -> (c.getOffreStage() == null || c.getOffreStage().getAnnee() == anneeActuelle)
+                        && (c.getStatut() == com.lacouf.rsbjwt.model.ENUM.StatutCandidature.EN_ATTENTE_SIGNATURE
+                        || c.getStatut() == com.lacouf.rsbjwt.model.ENUM.StatutCandidature.EMBAUCHEE));
+        if (dejaStageChoisi) {
+            throw new Exception("Vous avez déjà choisi un stage pour cette session.");
+        }
+
         offre.addCandidature(new Candidature(etudiant, offre));
         offreStageRepository.save(offre);
+
+        if (offre.getEmployeur() != null) {
+            notificationService.pushNotification(Notification.nouvelleCandidature(offre), offre.getEmployeur().getId());
+        }
 
         return OffreStageDto.createFilteredByEtudiant(offre, etudiant);
     }
@@ -129,13 +142,25 @@ public class EtudiantService {
         Etudiant etudiant = etudiantRepository.findById(user.getId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Étudiant introuvable"));
 
-        if (etudiant.getCv() == null) {
+        if (etudiant.getCv() == null || etudiant.getCv().getAnnee() < AcademicSessionUtils.getAnneeActuelle()) {
             return new StatutCvDto(false, null, null);
         }
         return new StatutCvDto(
                 true,
                 etudiant.getCv().getStatusAcceptation(),
                 etudiant.getCv().getMessageRefusApprobation());
+    }
+
+    public byte[] getCv(String email) {
+        Etudiant etudiant = (Etudiant) userAppRepository.findUserAppByEmail(email)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Étudiant introuvable"));
+
+        if (etudiant.getCv() == null
+                || etudiant.getCv().getData() == null
+                || etudiant.getCv().getAnnee() < AcademicSessionUtils.getAnneeActuelle()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Aucun CV disponible");
+        }
+        return etudiant.getCv().getData();
     }
 
     public List<OffreStageDto> getOffresDisponibles(String email) {
@@ -170,6 +195,10 @@ public class EtudiantService {
 
         if (offre.getStatus() != StatusAcceptation.ACCEPTE) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Cette offre n'est pas disponible.");
+        }
+
+        if (offre.getAnnee() < AcademicSessionUtils.getAnneeActuelle()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Cette offre n'est plus disponible.");
         }
 
         boolean autorise = offre.getEtudiantsAutorises() == null

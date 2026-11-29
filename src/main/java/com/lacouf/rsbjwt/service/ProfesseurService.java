@@ -1,16 +1,9 @@
 package com.lacouf.rsbjwt.service;
 
-import com.lacouf.rsbjwt.model.Candidature;
-import com.lacouf.rsbjwt.model.Contrat;
+import com.lacouf.rsbjwt.model.*;
 import com.lacouf.rsbjwt.model.ENUM.StatutCandidature;
-import com.lacouf.rsbjwt.model.Etudiant;
-import com.lacouf.rsbjwt.model.EvaluationMilieuStage;
-import com.lacouf.rsbjwt.model.Professeur;
 import com.lacouf.rsbjwt.presentation.RequestDto.EvaluationMilieuStageRequest;
-import com.lacouf.rsbjwt.repository.ContratRepository;
-import com.lacouf.rsbjwt.repository.EtudiantRepository;
-import com.lacouf.rsbjwt.repository.EvaluationMilieuStageRepository;
-import com.lacouf.rsbjwt.repository.ProfesseurRepository;
+import com.lacouf.rsbjwt.repository.*;
 import com.lacouf.rsbjwt.service.dto.DossierStageProfesseurDto;
 import com.lacouf.rsbjwt.service.dto.EtudiantSuperviseDto;
 import com.lacouf.rsbjwt.service.dto.EvaluationMilieuStageDto;
@@ -18,6 +11,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.Comparator;
 import java.util.List;
 
 @Service
@@ -26,32 +23,55 @@ public class ProfesseurService {
     private final EtudiantRepository etudiantRepository;
     private final ContratRepository contratRepository;
     private final EvaluationMilieuStageRepository evaluationMilieuStageRepository;
+    private final CandidatureRepository candidatureRepository;
+    private final NotificationService notificationService;
+
+    private final Duration EVALUATION_REMINDER_DELAY = Duration.of(2, ChronoUnit.DAYS);
 
     @Autowired
     public ProfesseurService(
             ProfesseurRepository professeurRepository,
             EtudiantRepository etudiantRepository,
             ContratRepository contratRepository,
-            EvaluationMilieuStageRepository evaluationMilieuStageRepository
-    ) {
+            EvaluationMilieuStageRepository evaluationMilieuStageRepository,
+            CandidatureRepository candidatureRepository,
+            NotificationService notificationService) {
         this.professeurRepository = professeurRepository;
         this.etudiantRepository = etudiantRepository;
         this.contratRepository = contratRepository;
         this.evaluationMilieuStageRepository = evaluationMilieuStageRepository;
+        this.candidatureRepository = candidatureRepository;
+        this.notificationService = notificationService;
     }
 
     public ProfesseurService(ProfesseurRepository professeurRepository, EtudiantRepository etudiantRepository) {
-        this(professeurRepository, etudiantRepository, null, null);
+        this(professeurRepository, etudiantRepository, null, null, null, null);
     }
 
     private record AccesProfesseurEtudiant(Professeur professeur, Etudiant etudiant) {}
+
+    public void pushEvaluationNotifications(Instant now) {
+        List<Candidature> candidatures = candidatureRepository.findAllByEvaluationNeeded(now.minus(EVALUATION_REMINDER_DELAY));
+
+        for(Candidature candidature : candidatures) {
+            Etudiant etudiant = candidature.getEtudiant();
+            Professeur professeur = etudiant.getProfesseur();
+
+            candidature.setLastEvaluationNag(now);
+            candidatureRepository.save(candidature);
+            notificationService.pushNotification(Notification.evaluerStage(etudiant), professeur.getId());
+        }
+    }
 
     @Transactional(readOnly = true)
     public List<EtudiantSuperviseDto> getEtudiantsAssignes(String professeurEmail, Integer annee) throws Exception {
         Professeur professeur = professeurRepository.findByEmail(professeurEmail)
                 .orElseThrow(() -> new Exception("Professeur introuvable"));
         List<Etudiant> etudiants = etudiantRepository.findByProfesseurId(professeur.getId());
-        return etudiants.stream().map(e -> toEtudiantSuperviseDto(e, annee)).toList();
+        return etudiants.stream()
+                .map(e -> toEtudiantSuperviseDto(e, annee))
+                .filter(dto -> annee == null || dto.aStage())
+                .toList();
     }
 
     @Transactional(readOnly = true)
@@ -135,11 +155,9 @@ public class ProfesseurService {
     private Candidature trouverStageActif(List<Candidature> candidatures) {
         return candidatures.stream()
                 .filter(c -> c.getStatut() == StatutCandidature.EMBAUCHEE)
+                .sorted(Comparator.comparingInt(Candidature::getAnneeOffre).reversed())
                 .findFirst()
-                .orElseGet(() -> candidatures.stream()
-                        .filter(c -> c.getStatut() == StatutCandidature.ACCEPTEE)
-                        .findFirst()
-                        .orElse(null));
+                .orElse(null);
     }
 
     private Contrat trouverContrat(Long candidatureId) {
