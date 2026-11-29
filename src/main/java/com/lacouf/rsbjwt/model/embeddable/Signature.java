@@ -1,9 +1,11 @@
 package com.lacouf.rsbjwt.model.embeddable;
 
 import com.lacouf.rsbjwt.model.UserApp;
+import jakarta.persistence.Column;
 import jakarta.persistence.Embeddable;
-import jakarta.persistence.Lob;
 import jakarta.persistence.ManyToOne;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.util.Arrays;
 import java.util.Objects;
@@ -13,7 +15,8 @@ public class Signature<User extends UserApp> {
 	protected Signature() {}
 
 	private boolean valid;
-	@Lob
+	@JdbcTypeCode(SqlTypes.VARBINARY)
+	@Column(columnDefinition = "bytea")
 	private byte[] data;
 	@ManyToOne(targetEntity = UserApp.class)
 	private User signataire;

@@ -49,7 +49,7 @@ public class Contrat {
 	@Embedded
 	@AttributeOverrides({
 			@AttributeOverride(name = "valid", column = @Column(name = "etudiant_signature_valid")),
-			@AttributeOverride(name = "data", column = @Column(name = "etudiant_signature_data"))
+			@AttributeOverride(name = "data", column = @Column(name = "etudiant_signature_data", columnDefinition = "bytea"))
 	})
 	@AssociationOverrides({
 			@AssociationOverride(name = "signataire", joinColumns = @JoinColumn(name = "etudiant_signataire_id"))
@@ -59,7 +59,7 @@ public class Contrat {
 	@Embedded
 	@AttributeOverrides({
 			@AttributeOverride(name = "valid", column = @Column(name = "employeur_signature_valid")),
-			@AttributeOverride(name = "data", column = @Column(name = "employeur_signature_data"))
+			@AttributeOverride(name = "data", column = @Column(name = "employeur_signature_data", columnDefinition = "bytea"))
 	})
 	@AssociationOverrides({
 			@AssociationOverride(name = "signataire", joinColumns = @JoinColumn(name = "employeur_signataire_id"))
@@ -69,7 +69,7 @@ public class Contrat {
 	@Embedded
 	@AttributeOverrides({
 			@AttributeOverride(name = "valid", column = @Column(name = "gestionnaire_signature_valid")),
-			@AttributeOverride(name = "data", column = @Column(name = "gestionnaire_signature_data"))
+			@AttributeOverride(name = "data", column = @Column(name = "gestionnaire_signature_data", columnDefinition = "bytea"))
 	})
 	@AssociationOverrides({
 			@AssociationOverride(name = "signataire", joinColumns = @JoinColumn(name = "gestionnaire_signataire_id"))

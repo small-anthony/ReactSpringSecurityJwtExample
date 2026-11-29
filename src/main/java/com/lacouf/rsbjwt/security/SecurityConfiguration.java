@@ -45,7 +45,6 @@ public class SecurityConfiguration {
         this.authenticationEntryPoint = authenticationEntryPoint;
     }
 
-    private static final String H2_CONSOLE_PATH = "/h2-console/";
     private static final String USER_LOGIN_PATH = "/user/login";
     private static final String ETUDIANT_INSCRIPTION_PATH = "/etudiant/inscription";
     private static final String EMPLOYEUR_INSCRIPTION_PATH = "/employeur/inscription";
@@ -63,7 +62,6 @@ public class SecurityConfiguration {
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(OPTIONS, "/**").permitAll()
-                        .requestMatchers(H2_CONSOLE_PATH).permitAll()
 
                         .requestMatchers(POST, USER_LOGIN_PATH).permitAll()
                         .requestMatchers(POST, ETUDIANT_INSCRIPTION_PATH).permitAll()
@@ -93,7 +91,7 @@ public class SecurityConfiguration {
                         .anyRequest().authenticated()
 
                 )
-                .headers(headers -> headers.frameOptions(Customizer.withDefaults()).disable()) // for h2-console
+                .headers(headers -> headers.frameOptions(Customizer.withDefaults()).disable())
                 .sessionManagement((secuManagement) -> {
                     secuManagement.sessionCreationPolicy(SessionCreationPolicy.STATELESS);
                 })
